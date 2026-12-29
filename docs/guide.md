@@ -199,7 +199,10 @@ Cette liste est aussi dans l'appli : appuie sur `?`.
 
 **Les autres n'entendent rien.** Vérifie que ton micro est relié à la sortie « CABLE Input », et que Discord écoute « CABLE Output ».
 
-**J'entends un effet de réverb ou un double.** Une barre jaune propose de corriger. L'appli concernée doit utiliser la sortie « Par défaut » dans ses propres réglages.
+**J'entends une réverb ou un double.** Deux causes possibles :
+
+- *L'appli s'entend en direct et par Sam Mix.* Une barre jaune propose de corriger. L'appli concernée doit utiliser la sortie « Par défaut » dans ses propres réglages. Pour vérifier, coupe tes sorties dans Sam Mix : tu ne dois plus rien entendre.
+- *Windows ajoute un effet avant Sam Mix.* Couper la sortie de Windows n'arrête pas cet effet. Va dans Paramètres > Système > Son, ouvre ta sortie par défaut, puis mets « Améliorations audio » sur « Désactivé » et « Son spatial » sur « Désactivé ».
 
 **Ça craque.** Réglages > Latence sûre.
 
