@@ -1,0 +1,26 @@
+{
+  "$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
+  "UUID": "fr.novamix.deck",
+  "Name": "Sam Mix",
+  "Version": "1.6.0.0",
+  "Author": "Sam Mix",
+  "Description": "Joue tes sons et pilote Sam Mix depuis le Stream Deck.",
+  "Icon": "img/plugin",
+  "Category": "Sam Mix",
+  "CategoryIcon": "img/cat",
+  "CodePath": "sam-deck.exe",
+  "CodePathWin": "sam-deck.exe",
+  "PropertyInspectorPath": "pi.html",
+  "SDKVersion": 2,
+  "Software": { "MinimumVersion": "6.4" },
+  "OS": [{ "Platform": "windows", "MinimumVersion": "10" }],
+  "Actions": [
+    { "UUID": "fr.novamix.deck.sound", "Name": "Jouer un son", "Tooltip": "Joue un son du lanceur", "Icon": "img/a-sound", "DisableAutomaticStates": true, "States": [{ "Image": "img/sound", "TitleAlignment": "bottom", "FontSize": 12 }, { "Image": "img/sound-on", "TitleAlignment": "bottom", "FontSize": 12 }] },
+    { "UUID": "fr.novamix.deck.voice", "Name": "Changer de voix", "Tooltip": "Met ou enlève une voix sur le micro", "Icon": "img/a-voice", "DisableAutomaticStates": true, "States": [{ "Image": "img/voice", "TitleAlignment": "bottom", "FontSize": 12 }, { "Image": "img/voice-on", "TitleAlignment": "bottom", "FontSize": 12 }] },
+    { "UUID": "fr.novamix.deck.stop", "Name": "Arrêter les sons", "Tooltip": "Arrête tous les sons en cours", "Icon": "img/a-stop", "PropertyInspectorPath": "pi.html", "States": [{ "Image": "img/stop", "TitleAlignment": "bottom", "FontSize": 12 }] },
+    { "UUID": "fr.novamix.deck.mute", "Name": "Couper / rétablir", "Tooltip": "Coupe ou rétablit une entrée ou une sortie", "Icon": "img/a-mute", "DisableAutomaticStates": true, "States": [{ "Image": "img/mic", "TitleAlignment": "bottom", "FontSize": 12 }, { "Image": "img/mic-off", "TitleAlignment": "bottom", "FontSize": 12 }] },
+    { "UUID": "fr.novamix.deck.volume", "Name": "Volume", "Tooltip": "Monte, baisse ou règle le volume d'une entrée, d'une sortie ou d'une flèche", "Icon": "img/a-volume", "States": [{ "Image": "img/volume", "TitleAlignment": "bottom", "FontSize": 11 }] },
+    { "UUID": "fr.novamix.deck.load", "Name": "Charger une sauvegarde", "Tooltip": "Charge une sauvegarde Sam Mix", "Icon": "img/a-load", "States": [{ "Image": "img/load", "TitleAlignment": "bottom", "FontSize": 12 }] },
+    { "UUID": "fr.novamix.deck.record", "Name": "Enregistrer", "Tooltip": "Démarre ou arrête l'enregistrement", "Icon": "img/a-rec", "DisableAutomaticStates": true, "States": [{ "Image": "img/rec", "TitleAlignment": "bottom", "FontSize": 12 }, { "Image": "img/rec-on", "TitleAlignment": "bottom", "FontSize": 12 }] }
+  ]
+}

@@ -1,0 +1,47 @@
+﻿SAM MIX 1.6.0
+
+INSTALLATION
+   Lance « Sam Mix Installation.exe » par-dessus l'ancienne version. Elle se ferme toute seule ;
+   tes réglages, sons, sauvegardes et raccourcis restent.
+   Si Windows affiche « Windows a protégé votre ordinateur » : « Informations complémentaires »,
+   puis « Exécuter quand même » (l'appli n'a pas de signature payante).
+
+NOUVEAU DANS LA 1.6 (clique d'abord sur ton micro)
+   « Réglage auto » : tais-toi 3 secondes, parle 8 secondes, c'est réglé. Compare Avant et Après, puis Garder.
+   « Tester ma voix » : ta voix tourne en boucle pendant que tu règles. Les autres ne t'entendent pas pendant ce temps.
+   Effets > Nettoyage > Anti-écho : si tu écoutes sur des enceintes. Il lui faut une demi-minute de son pour apprendre ta pièce.
+   Clique sur une sortie, Effets > Espace > Retard : « Caler à l'oreille » accorde enceintes et casque Bluetooth.
+   Sons : clique un son, tire les deux ronds en haut de sa forme pour le fondu.
+
+TOUT LE SON DU PC, SANS DOUBLON
+   « Autres applis » (ou Ajouter une entrée > « Son du PC ») prend maintenant toutes les applis, sauf celles qui ont déjà leur entrée.
+   Si tu gardes une entrée qui capte la carte Realtek, une barre jaune propose de la remplacer.
+   Laisse Realtek Digital Output comme sortie par défaut de Windows : elle reste muette, c'est voulu.
+
+SOURIS
+   Double-clic sur un titre : réduire. Clic droit : renommer et le reste.
+
+SONS
+   « Écouter » : toi seulement. Choisis tes enceintes et ton casque avec « Choisir », en haut de la page.
+   « Envoyer » : ce que les autres entendent.
+
+STREAM DECK
+   Page Raccourcis > Stream Deck > « Installer le plugin Stream Deck », même si tu l'avais déjà.
+   Puis ferme et rouvre le logiciel Stream Deck. Tes touches restent en place.
+
+NOM QUI CLIGNOTE
+   Rouge : l'entrée s'est arrêtée (débranchée, erreur, plus aucun son). Un clic dessus : vu.
+   Jaune : le micro sature.
+
+TOUTES LES ASTUCES
+   Appuie sur ? dans l'appli.
+
+TU ENTENDS UN EFFET DE RÉVERB ?
+   Une barre jaune s'affiche en haut : clique « Corriger ».
+   L'appli concernée doit utiliser la sortie « Par défaut » dans ses propres réglages (Discord surtout).
+
+ÇA CRAQUE ?
+   Réglages > Latence sûre.
+
+UN SOUCI ?
+   Envoie %APPDATA%\Sam Mix\journal.txt (s'il existe) et une capture de la page Réglages.

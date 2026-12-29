@@ -1,0 +1,55 @@
+[package]
+name = "sam-mix"
+version = "1.6.0"
+edition = "2021"
+resolver = "3"
+rust-version = "1.91"
+description = "Sam Mix - table de mixage pour Windows"
+
+[lib]
+name = "sam_mix"
+path = "src/lib.rs"
+
+[[bin]]
+name = "sam-mix"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tungstenite = { version = "0.27", default-features = false, features = ["handshake"] }
+rustfft = { version = "6", default-features = false, features = ["sse", "avx"] }
+nnnoiseless = { version = "0.5", default-features = false }
+symphonia = { version = "0.5", default-features = false, features = ["mp3", "wav", "pcm", "flac", "aac", "isomp4", "ogg", "vorbis", "aiff", "adpcm"] }
+time = { version = "0.3", features = ["local-offset", "formatting", "macros"] }
+getrandom = "0.3"
+memmap2 = "0.9"
+zip = { version = "4", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+wry = "0.53"
+tao = { version = "0.34", default-features = false, features = ["rwh_06"] }
+tray-icon = { version = "0.21", default-features = false }
+rfd = { version = "0.15", default-features = false }
+windows = { version = "0.61", features = [
+  "Win32_Foundation", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_Media_KernelStreaming", "Win32_Media_Multimedia",
+  "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_System_Threading", "Win32_System_WinRT",
+  "Win32_System_Diagnostics_ToolHelp", "Win32_System_Registry", "Win32_System_Power", "Win32_System_ProcessStatus",
+  "Win32_Security", "Win32_UI_Shell_PropertiesSystem", "Win32_UI_Shell", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging",
+  "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Devices_FunctionDiscovery", "Win32_Devices_Properties", "Win32_Storage_FileSystem",
+] }
+windows-core = "0.61"
+raw-window-handle = "0.6"
+
+[build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "unwind"
+strip = true
+
+[profile.dev]
+opt-level = 2

@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><title>Sam Mix</title>
+<style>
+body{margin:0;padding:10px 12px;font:13px "Segoe UI",sans-serif;color:#d8d8d8;background:#2d2d2d}
+label{display:block;margin:0 0 5px}select,input{width:100%;box-sizing:border-box;padding:6px;font:inherit;color:#eee;background:#3d3d3d;border:1px solid #555;border-radius:3px;margin-bottom:10px}
+p{margin:0;color:#aaa;line-height:1.4}
+</style></head><body>
+<div id="pick" hidden><input id="q" type="search" placeholder="Chercher" aria-label="Chercher"><label for="s">Cible</label><select id="s"></select><div id="vol" hidden><label for="mode">Action</label><select id="mode"><option value="up">Monter</option><option value="down">Baisser</option><option value="set">Aller à une valeur précise</option></select><label for="step" id="stepl">Pas en dB</label><input id="step" type="number" min="-60" max="12" step="0.5"></div><div id="more" hidden><label for="m">Micro</label><select id="m"></select><label style="display:flex;gap:8px;align-items:center"><input id="hold" type="checkbox" style="width:auto;margin:0"> Seulement tant que j’appuie</label></div></div>
+<p id="msg">Connexion à Sam Mix…</p>
+<script>
+let ws,uuid,info,cfg={},items=[],strips=[],online=false;
+const $=i=>document.getElementById(i);
+const V=i=>(i.id||'')+(i.to?'>'+i.to:'');
+function draw(){
+  const kind=info.action.split('.').pop();
+  if(kind==='stop'||kind==='record'){$('pick').hidden=true;$('msg').textContent='Aucun réglage pour cette touche.';return}
+  $('pick').hidden=!online;
+  $('msg').textContent=!online?'Ouvre Sam Mix pour choisir.':items.length?'':kind==='sound'?'Ajoute d’abord des sons dans Sam Mix.':'Rien à choisir pour l’instant.';
+  $('vol').hidden=kind!=='volume';$('mode').value=cfg.mode||'up';$('stepl').textContent=cfg.mode==='set'?'Volume en dB (−60 = coupé)':'Pas en dB à chaque appui';if(document.activeElement!==$('step'))$('step').value=cfg.step??(cfg.mode==='set'?0:2);
+  $('more').hidden=kind!=='voice';$('hold').checked=!!cfg.hold;const M=$('m');M.textContent='';M.add(new Option('Mon premier micro',''));for(const s of strips)M.add(new Option(s.name,s.id,false,s.id===cfg.strip));
+  const cur=V(cfg);const q=$('q').value.toLowerCase(),s=$('s');s.textContent='';s.add(new Option('Choisir…',''));
+  const groups={};
+  for(const i of items){if(q&&!(i.name+' '+(i.group||'')).toLowerCase().includes(q)&&V(i)!==cur)continue;const o=new Option(i.name,V(i),false,V(i)===cur);if(i.group){let g=groups[i.group];if(!g){g=groups[i.group]=document.createElement('optgroup');g.label=i.group;s.append(g)}g.append(o)}else s.add(o)}
+}
+$('q').oninput=draw;
+$('s').onchange=e=>{const i=items.find(x=>V(x)===e.target.value);cfg={...cfg,id:i?i.id:'',to:i&&i.to||'',name:i?i.name:''};save()};
+$('mode').onchange=e=>{const s=cfg.mode==='set',n=e.target.value==='set';cfg.mode=e.target.value;if(s!==n)cfg.step=n?0:2;save();draw()};$('step').onchange=e=>{cfg.step=parseFloat(e.target.value)||0;save()};
+$('m').onchange=e=>{cfg.strip=e.target.value;save()};$('hold').onchange=e=>{cfg.hold=e.target.checked;save()};
+function save(){ws.send(JSON.stringify({event:'setSettings',context:uuid,payload:cfg}));ws.send(JSON.stringify({event:'sendToPlugin',action:info.action,context:uuid,payload:{want:'list',set:cfg}}))}
+window.connectElgatoStreamDeckSocket=(port,id,reg,_i,actionInfo)=>{
+  uuid=id;info=JSON.parse(actionInfo);cfg=info.payload.settings||{};draw();
+  ws=new WebSocket('ws://127.0.0.1:'+port);
+  ws.onopen=()=>{ws.send(JSON.stringify({event:reg,uuid:id}));ws.send(JSON.stringify({event:'sendToPlugin',action:info.action,context:id,payload:{want:'list'}}))};
+  ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.event==='sendToPropertyInspector'){online=m.payload.online;items=m.payload.items;strips=m.payload.strips||[];if(!['s','m'].includes(document.activeElement.id))draw()}};
+};
+</script></body></html>
