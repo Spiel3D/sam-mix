@@ -1,12 +1,13 @@
 <p align="center"><img src="docs/logo.png" width="110" alt="Logo de Sam Mix"></p>
 <h1 align="center">Sam Mix</h1>
 <p align="center">Une table de mixage pour Windows : ton micro, tes applis et tes sons, chacun réglé à part et envoyé où tu veux.</p>
+<p align="center"><a href="https://github.com/Spiel3D/sam-mix/raw/main/telechargement/Sam-Mix.zip"><b>Télécharger pour Windows</b></a> · <a href="docs/guide.md">Guide</a> · <a href="CHANGELOG.md">Nouveautés</a></p>
 
 ![Le mixeur](docs/mixeur.png)
 
 ## Télécharger
 
-1. Prends `Sam Mix.zip` dans les [Releases](../../releases/latest) et décompresse-le.
+1. **[Télécharge Sam Mix 1.6.0](https://github.com/Spiel3D/sam-mix/raw/main/telechargement/Sam-Mix.zip)** (2,5 Mo) et décompresse-le.
 2. Lance `Sam Mix Installation.exe`.
 3. Pour envoyer ton mix dans Discord ou OBS, installe aussi [VB-CABLE](https://vb-audio.com/Cable/), puis choisis « CABLE Output » comme micro dans Discord.
 
