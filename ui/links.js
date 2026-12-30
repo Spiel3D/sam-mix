@@ -134,7 +134,7 @@ export function patchView() {
     }
   }
   const paint = k => {
-    const l = lines.get(k), v = sendOf(k), [a] = split(k), bad = S.blocked.has(k), off = v.mute || bad || !(bus(split(k)[1])?.on) || knot(a)?.on === false, w = l.paths[0];
+    const l = lines.get(k), v = sendOf(k), [a] = split(k), bad = S.blocked.has(k), off = v.mute || bad || !(bus(split(k)[1])?.on) || knot(a)?.on === false || !!knot(a)?.mute, w = l.paths[0];
     w.setAttribute('stroke', bad ? 'var(--red)' : `var(--c${v.color < 0 ? from(a).color : v.color})`); w.setAttribute('stroke-width', v.width);
     w.setAttribute('stroke-dasharray', { dash: `${v.width * 3} ${v.width * 2.2}`, dot: `.1 ${v.width * 2.2}` }[v.dash] || 'none'); w.setAttribute('stroke-linecap', v.dash === 'dot' ? 'round' : 'butt');
     l.g.classList.toggle('off', off); l.text.textContent = [v.label, v.mute ? 'coupée' : v.gain ? dB(v.gain) + (v.gain > -60 ? ' dB' : '') : ''].filter(Boolean).join('  ');
@@ -234,6 +234,7 @@ export function patchView() {
   // --- sélection au rectangle, déplacement du plan au clic molette
   area.addEventListener('pointerdown', e => {
     if (e.button === 1) { e.preventDefault(); const x = e.clientX + area.scrollLeft, y = e.clientY + area.scrollTop; return hold(area, e, m => { area.scrollLeft = x - m.clientX; area.scrollTop = y - m.clientY; }, () => { }); }
+    if (e.target.closest('button,.node')) return; // sinon le plan retient la souris et le bouton ne reçoit pas le clic
     const r = area.getBoundingClientRect(); if (e.button || e.clientX > r.left + area.clientWidth || e.clientY > r.top + area.clientHeight) return;
     e.preventDefault(); area.focus({ preventScroll: true });
     const add = e.shiftKey || e.ctrlKey, N0 = add ? [...pickN] : [], L0 = add ? [...pickL] : [], a = at(e); if (!add) only();

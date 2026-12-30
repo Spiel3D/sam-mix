@@ -15,8 +15,11 @@ pub fn devices() -> Vec<DeviceInfo> {
     ];
     // Essais : SAM_MIX_BT pointe vers un fichier texte, une enceinte Bluetooth connectée par ligne.
     if let Ok(p) = std::env::var("SAM_MIX_BT") { for (i, l) in std::fs::read_to_string(p).unwrap_or_default().lines().filter(|l| !l.is_empty()).enumerate() { v.push(d(&format!("bt{i}"), l, true, false)); } }
+    if let Some(k) = DEFAULT.lock().unwrap().clone().filter(|k| v.iter().any(|d| d.id == *k)) { for d in v.iter_mut().filter(|d| d.output) { d.default = d.id == k; } }
     v
 }
+static DEFAULT: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+pub fn set_default(id: &str) -> Result<(), String> { *DEFAULT.lock().unwrap() = Some(id.into()); Ok(()) }
 pub fn paired() -> Vec<DeviceInfo> { if std::env::var_os("SAM_MIX_BT").is_none() { return vec![]; } vec![DeviceInfo { id: "btx".into(), name: "Écouteurs (Galaxy Buds)".into(), output: true, default: false, kind: "bluetooth".into() }] }
 pub fn bt_link(_: &str, _: bool) -> Result<(), String> { Ok(()) }
 pub fn run_out_group(slot: &Slot, rules: &std::sync::Mutex<Arc<crate::apps::Rules>>, _: &str, t: Timing, stop: &AtomicBool) -> Run {

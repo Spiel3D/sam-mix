@@ -235,7 +235,11 @@ Cette liste est aussi dans l'appli : appuie sur `?`.
 - *L'appli s'entend en direct et par Sam Mix.* Une barre jaune propose de corriger. L'appli concernée doit utiliser la sortie « Par défaut » dans ses propres réglages. Pour vérifier, coupe tes sorties dans Sam Mix : tu ne dois plus rien entendre.
 - *Windows ajoute un effet avant Sam Mix.* Couper la sortie de Windows n'arrête pas cet effet. Va dans Paramètres > Système > Son, ouvre ta sortie par défaut, puis mets « Améliorations audio » sur « Désactivé » et « Son spatial » sur « Désactivé ».
 
+**La télé n'apparaît pas.** Laisse la fenêtre « Ajouter » ouverte dix secondes, télé allumée. Sinon, tape son adresse : tu la trouves dans les réglages réseau de la télé (« adresse IP »).
+
 **La télé ne reçoit rien.** Autorise Sam Mix dans le pare-feu de Windows (Sécurité Windows > Pare-feu > Autoriser une application), puis rallume la sortie.
+
+**J'éteins une enceinte, mais elle joue encore.** Windows l'a prise comme sortie par défaut en la connectant : les applis y jouent directement. Clique sur le bouton de la barre jaune pour remettre la bonne sortie. Sam Mix la gardera ensuite (Réglages > Son).
 
 **Ça craque.** Réglages > Son > Latence sûre.
 

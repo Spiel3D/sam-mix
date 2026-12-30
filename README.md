@@ -7,7 +7,7 @@
 
 ## Télécharger
 
-1. **[Télécharge Sam Mix 1.7.0](https://github.com/Spiel3D/sam-mix/raw/main/telechargement/Sam-Mix.zip)** (2,5 Mo) et décompresse-le.
+1. **[Télécharge Sam Mix 1.7.1](https://github.com/Spiel3D/sam-mix/raw/main/telechargement/Sam-Mix.zip)** (2,5 Mo) et décompresse-le.
 2. Lance `Sam Mix Installation.exe`.
 3. Pour envoyer ton mix dans Discord ou OBS, installe aussi [VB-CABLE](https://vb-audio.com/Cable/), puis choisis « CABLE Output » comme micro dans Discord.
 

@@ -119,7 +119,8 @@ block!(Preset { id: String = String::new(), name: String = "Mon préréglage".in
 block!(Settings {
     listen: Listen = Listen::default(), dim: Dim = Dim::default(), replay: ReplayC = ReplayC::default(), fade: f32 = 800.0,
     latency: String = "balanced".into(), autostart: bool = false, start_hidden: bool = false, close_to_tray: bool = true, gpu: bool = false,
-    sink: Sink = Sink::default(), rec_folder: String = String::new(), scale: f32 = 100.0, guide_seen: bool = false,
+    // `home` : sortie de Windows à garder. Une enceinte Bluetooth ou une télé qui se connecte la prend souvent d'office.
+    sink: Sink = Sink::default(), home: Sink = Sink::default(), rec_folder: String = String::new(), scale: f32 = 100.0, guide_seen: bool = false,
     ducking: bool = true, raw: bool = false, look: Look = Look::default(), split: f32 = 54.0,
 });
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]

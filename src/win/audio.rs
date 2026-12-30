@@ -110,6 +110,27 @@ pub fn bt_link(id: &str, on: bool) -> Result<(), String> {
         })().map_err(|e| format!("Windows n'a pas pu {} cette enceinte : {}", if on { "connecter" } else { "libérer" }, e.message()))
     }
 }
+/// Choisit la sortie par défaut de Windows, comme un clic dans ses réglages de son. Dans un petit processus à part : cette interface n'est pas documentée.
+pub fn set_default(id: &str) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    let ok = std::env::current_exe().and_then(|e| std::process::Command::new(e).args(["--default", id]).creation_flags(0x0800_0000).status()).is_ok_and(|s| s.success());
+    if ok { Ok(()) } else { Err("Windows a refusé de changer sa sortie. Choisis-la dans ses réglages de son.".into()) }
+}
+pub fn set_default_here(id: &str) -> Result<(), String> {
+    use windows::core::{IUnknown, GUID};
+    type Set = unsafe extern "system" fn(*mut core::ffi::c_void, PCWSTR, i32) -> HRESULT;
+    let _c = Com::new();
+    unsafe {
+        (|| -> windows::core::Result<()> {
+            let u: IUnknown = CoCreateInstance(&GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9), None, CLSCTX_ALL)?;
+            let mut p: *mut core::ffi::c_void = std::ptr::null_mut(); u.query(&GUID::from_u128(0xf8679f50_850a_41cf_9c72_430f290290c8), &mut p).ok()?; if p.is_null() { return Err(E_NOINTERFACE.into()); }
+            let keep = IUnknown::from_raw(p); let w = wide(id);
+            // SetDefaultEndpoint est la 14e méthode de cette interface ; elle n'a pas bougé depuis Windows 7.
+            let f: Set = std::mem::transmute(*(*(p as *const *const usize)).add(13));
+            for role in 0..3 { f(keep.as_raw(), PCWSTR(w.as_ptr()), role).ok()?; } Ok(())
+        })().map_err(|e| format!("Windows a refusé de changer sa sortie : {}", e.message()))
+    }
+}
 pub fn run_out_group(slot: &Slot, rules: &Mutex<Arc<crate::apps::Rules>>, _: &str, t: Timing, stop: &AtomicBool) -> Run {
     fan_out(slot, stop, || {
         let _c = Com::new(); let r = rules.lock().unwrap_or_else(|e| e.into_inner()).clone();

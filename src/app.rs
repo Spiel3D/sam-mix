@@ -60,6 +60,14 @@ fn walk<'a>(mut v: &'a mut Value, path: &[Value]) -> Option<&'a mut Value> {
     Some(v)
 }
 
+impl Inner {
+    /// Windows joue tout seul dans une sortie du mixeur : ses applis s'y entendent sans passer par Sam Mix. Rend (cette sortie, celle à remettre).
+    fn stray(&self) -> Option<(String, Sink)> {
+        let h = &self.cfg.settings.home; if h.id.is_empty() { return None; }
+        let def = self.devices.iter().find(|d| d.output && d.default)?; let home = self.devices.iter().find(|d| d.output && (d.id == h.id || d.name == h.name))?;
+        (home.id != def.id && self.cfg.mix.buses.iter().any(|b| b.output.kind == OutKind::Device && b.output.id == def.id || b.output.kind == OutKind::Group && def.kind == "bluetooth")).then(|| (def.name.clone(), Sink { id: home.id.clone(), name: home.name.clone() }))
+    }
+}
 impl App {
     pub fn new(sh: Arc<Shared>, dir: PathBuf, music: PathBuf, host: HostFn, t0: Instant) -> Arc<App> {
         let store = Store::new(dir);
@@ -461,7 +469,10 @@ impl App {
                 self.power(&l, m["on"].as_bool().unwrap_or(true))?;
             }
             // Cherche les appareils du réseau et les enceintes jumelées. L'interface redemande tant que son panneau est ouvert.
-            "scan" => { let net = crate::net::scan(&self.stopping); let paired = platform::paired(); let msg = json!({"t":"net","net":net,"paired":paired}).to_string(); if let Some(c) = self.clients.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|c| c.id == from) { let _ = c.tx.send(msg); } }
+            "scan" => { let (net, notes) = crate::net::scan(m["deep"] == true, &self.stopping); let paired = platform::paired(); let msg = json!({"t":"net","net":net,"notes":notes,"deep":m["deep"],"paired":paired}).to_string(); if let Some(c) = self.clients.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|c| c.id == from) { let _ = c.tx.send(msg); } }
+            "probe" => { let f = crate::net::probe(s(m, "host"), &self.stopping)?; let msg = json!({"t":"net","net":[f],"one":true}).to_string(); if let Some(c) = self.clients.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|c| c.id == from) { let _ = c.tx.send(msg); } self.toast("ok", "Trouvé"); }
+            // Remet la sortie de Windows, et la garde ensuite.
+            "keepHome" => { let (id, name) = (s(m, "id").to_string(), s(m, "name").to_string()); platform::set_default(&id)?; self.set(0, &[json!("settings"), json!("home")], json!({"id":id,"name":name}))?; let mut i = self.inner.lock().unwrap_or_else(|e| e.into_inner()); i.devices = platform::devices(); self.send_state(&i); }
             "btLink" => { platform::bt_link(s(m, "id"), m["on"].as_bool().unwrap_or(true))?; }
             // Volume de la télé ou de l'enceinte elle-même.
             "netVol" => { let i = self.inner.lock().unwrap_or_else(|e| e.into_inner()); if let Some(o) = i.slots.get(s(m, "id")).filter(|_| i.cfg.mix.buses.iter().any(|b| b.id == s(m, "id"))).and_then(|n| self.sh.outputs.get(*n)) { o.ask.store(m["v"].as_i64().unwrap_or(0).clamp(0, 100) as i32, Relaxed); } }
@@ -720,7 +731,7 @@ impl App {
         // Fait après l'ouverture de la fenêtre pour ne pas la retarder.
         if self.settings().autostart { platform::set_autostart(true); }
         { let c = self.inner.lock().unwrap_or_else(|e| e.into_inner()).cfg.clone(); self.store.backup("Au démarrage", &c); let i = self.inner.lock().unwrap_or_else(|e| e.into_inner()); self.send_state(&i); }
-        let mut last_backup = Instant::now();
+        let mut last_backup = Instant::now(); let mut was_def = String::new();
         let (mut n, mut mute) = (0u32, 0u32);
         while !self.stopping.load(Relaxed) {
             let seen = self.clients.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|c| c.visible);
@@ -732,7 +743,10 @@ impl App {
                 for x in &a { if !i.cfg.apps.iter().any(|r| r.exe.eq_ignore_ascii_case(&x.exe)) { i.cfg.apps.push(AppRule { exe: x.exe.clone(), name: x.name.clone(), kind: x.kind.clone(), chosen: false }); seen = true; } }
                 if seen { self.touch(&mut i); if i.apps == a && i.devices == d { self.send_state(&i); } }
                 if i.devices != d || i.apps != a { i.devices = d; i.apps = a; self.send_state(&i); }
+                // Une seule tentative par changement : pas de bras de fer avec Windows ni avec toi.
+                let now = i.devices.iter().find(|d| d.output && d.default).map(|d| d.id.clone()).unwrap_or_default(); let back = if now != was_def { i.stray() } else { None }; was_def = now;
                 drop(i);
+                if let Some((was, home)) = back { match platform::set_default(&home.id) { Ok(()) => self.toast("info", &format!("Windows était passé sur {was} : je l'ai remis sur {}", home.name)), Err(_) => self.toast("warn", &format!("Windows joue directement dans {was}. Choisis {} dans ses réglages de son.", home.name)) } }
                 self.route_apps(false);
             }
             {

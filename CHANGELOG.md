@@ -1,5 +1,14 @@
 # Historique
 
+## 1.7.1
+
+- Télés et enceintes du réseau : recherche à chaque adresse de la maison quand la box bloque l'appel général
+- Une adresse peut être tapée à la main
+- Message clair quand une télé est présente mais refuse le son
+- Boutons marche / arrêt et Muet de nouveau cliquables dans Branchements
+- Quand Windows bascule tout seul sur une enceinte ou une télé du mixeur, un bandeau le signale et un clic remet la bonne sortie, puis Sam Mix la garde
+- « Haut-parleurs (Echo Dot) » s'appelle maintenant « Echo Dot »
+
 ## 1.7.0
 
 - Sorties vers les télés et les enceintes du réseau, rendues dès qu'elles ne servent plus

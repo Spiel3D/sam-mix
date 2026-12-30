@@ -41,7 +41,7 @@ L'exécutable Windows se construit depuis Linux. Il faut Rust 1.91 avec ses sour
 ```bash
 ./build-windows.sh
 cp target/x86_64-pc-windows-gnu/release/sam-{mix,deck}.exe dist/
-cd installer && makensis -DVERSION=1.7.0 sam-mix.nsi
+cd installer && makensis -DVERSION=1.7.1 sam-mix.nsi
 ```
 
 `build-windows.sh` cherche Rust dans `/usr/lib/rust-1.91/bin` (paquet Debian et Ubuntu), puis dans le `PATH`.

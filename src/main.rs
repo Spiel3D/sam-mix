@@ -65,6 +65,7 @@ fn main() {
         use sam_mix::win::{audio, policy, shell};
         match args.first().map(String::as_str) {
             Some("--route") => { let ok = args.get(1).and_then(|p| p.parse().ok()).is_some_and(|p| policy::set_output(p, args.get(2).map_or("", |s| s)).is_ok()); std::process::exit(!ok as i32) }
+            Some("--default") => { std::process::exit(!args.get(1).is_some_and(|d| audio::set_default_here(d).is_ok()) as i32) }
             Some("--quit") => { shell::single(true); std::process::exit(!shell::wait_gone() as i32) }
             Some("--no-autostart") => { audio::set_autostart(false); return; }
             _ => {}

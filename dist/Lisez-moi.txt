@@ -1,4 +1,4 @@
-﻿SAM MIX 1.7.0
+﻿SAM MIX 1.7.1
 
 INSTALLATION
    Lance « Sam Mix Installation.exe » par-dessus l'ancienne version. Elle se ferme toute seule ;

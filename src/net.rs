@@ -68,13 +68,15 @@ fn through(s: &UdpSocket, ip: Ipv4Addr) {
     #[cfg(not(windows))] { extern "C" { fn setsockopt(s: i32, level: i32, name: i32, v: *const u8, n: u32) -> i32; } use std::os::fd::AsRawFd; unsafe { setsockopt(s.as_raw_fd(), 0, 32, o.as_ptr(), 4); } }
 }
 /// Adresses des fiches d'appareils qui répondent en `wait`.
-fn ask(target: &str, wait: Duration, stop: &AtomicBool) -> Vec<String> {
+fn ask(target: &str, wait: Duration, direct: &[Ipv4Addr], stop: &AtomicBool) -> Vec<String> {
     let msg = format!("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: {target}\r\n\r\n");
     let socks: Vec<UdpSocket> = here().into_iter().filter_map(|ip| { let s = UdpSocket::bind((ip, 0)).ok()?; let _ = s.set_multicast_ttl_v4(4); through(&s, ip); s.set_nonblocking(true).ok()?; Some(s) }).collect();
+    // Certaines box ne laissent pas passer l'appel général entre le câble et le Wi-Fi : on demande aussi à chaque adresse.
+    if let Some(s) = socks.first() { for ip in direct { let _ = s.send_to(msg.replace("239.255.255.250", &ip.to_string()).as_bytes(), (*ip, 1900)); } }
     let (t0, mut sent, mut out, mut b) = (Instant::now(), 0, vec![], [0u8; 4096]);
     while t0.elapsed() < wait && !stop.load(Relaxed) {
         if sent < 3 && t0.elapsed() > Duration::from_millis(sent * 350) { sent += 1; for s in &socks { let _ = s.send_to(msg.as_bytes(), "239.255.255.250:1900"); } }
-        for s in &socks { while let Ok((n, _)) = s.recv_from(&mut b) { let t = String::from_utf8_lossy(&b[..n]).into_owned(); if let Some(u) = t.lines().find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case("location")).map(|(_, v)| v.trim().to_string())) { if !out.contains(&u) { out.push(u); } } } }
+        for s in &socks { loop { let n = match s.recv_from(&mut b) { Ok((n, _)) => n, Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => continue, Err(_) => break }; let t = String::from_utf8_lossy(&b[..n]).into_owned(); if let Some(u) = t.lines().find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case("location")).map(|(_, v)| v.trim().to_string())) { if !out.contains(&u) { out.push(u); } } } }
         std::thread::sleep(Duration::from_millis(30));
     }
     out
@@ -96,11 +98,41 @@ fn describe(url: &str) -> Option<Desk> {
     Some(Desk { found: Found { id, name: if name.is_empty() { model.clone() } else { name }, model: if maker.is_empty() || model.to_lowercase().contains(&maker.to_lowercase()) { model } else { format!("{maker} {model}") }, url: url.into(), kind: if tv { "tv" } else { "speaker" } }, play: play?, volume, manager })
 }
 const RENDERER: &str = "urn:schemas-upnp-org:device:MediaRenderer:1";
-/// Tous les appareils du réseau capables de jouer du son.
-pub fn scan(stop: &AtomicBool) -> Vec<Found> {
-    let l = ask(RENDERER, Duration::from_millis(2600), stop); let out = Mutex::new(vec![]);
-    std::thread::scope(|s| for u in &l { let out = &out; s.spawn(move || if let Some(d) = describe(u) { let mut o = out.lock().unwrap_or_else(|e| e.into_inner()); if !o.iter().any(|f: &Found| f.id == d.found.id) { o.push(d.found); } }); });
-    let mut v = out.into_inner().unwrap_or_default(); v.sort_by_key(|f| (f.kind != "tv", f.name.to_lowercase())); v
+/// Les autres adresses de la maison (réseaux privés, 254 par carte).
+fn neighbours() -> Vec<Ipv4Addr> {
+    let me = here(); let mut nets: Vec<[u8; 3]> = vec![];
+    for ip in me.iter().filter(|i| i.is_private()) { let o = ip.octets(); let n = [o[0], o[1], o[2]]; if !nets.contains(&n) && nets.len() < 4 { nets.push(n); } }
+    let mut v: Vec<Ipv4Addr> = nets.iter().flat_map(|n| (1..255).map(move |k| Ipv4Addr::new(n[0], n[1], n[2], k))).filter(|i| !me.contains(i)).collect();
+    if let Some(l) = std::env::var("SAM_MIX_NET").ok().and_then(|l| l.parse().ok()) { v.push(l); } v
+}
+fn opens(ip: Ipv4Addr, port: u16, ms: u64) -> bool { TcpStream::connect_timeout(&SocketAddr::from((ip, port)), Duration::from_millis(ms)).is_ok() }
+/// Fiches connues à l'avance : télés Samsung, enceintes Sonos.
+const SHEETS: [(u16, &str); 2] = [(9197, "/dmr"), (1400, "/xml/device_description.xml")];
+enum Seen { Device(Found), /** Télé présente, mais sans lecture par le réseau. */ Mute(String) }
+/// Frappe à une adresse précise.
+fn knock(ip: Ipv4Addr, ms: u64) -> Option<Seen> {
+    for (port, path) in SHEETS { if opens(ip, port, ms) { if let Some(d) = describe(&format!("http://{ip}:{port}{path}")) { return Some(Seen::Device(d.found)); } } }
+    if !opens(ip, 8001, ms) { return None; }
+    let (code, x) = http("GET", &format!("http://{ip}:8001/api/v2/"), "", "", Duration::from_secs(3)).ok()?; if code != 200 { return None; }
+    let v: serde_json::Value = serde_json::from_str(&x).ok()?; let d = &v["device"]; let n = d["name"].as_str().or(v["name"].as_str())?; if !d["modelName"].is_string() && !d["type"].as_str().is_some_and(|t| t.contains("Samsung")) { return None; }
+    Some(Seen::Mute(format!("{} ({ip}) est bien là, mais elle refuse le son par le réseau", n.trim_start_matches("[TV]").trim())))
+}
+/// Tous les appareils du réseau capables de jouer du son, et ce qu'il faut dire à l'utilisateur. `deep` : frappe à chaque adresse de la maison.
+pub fn scan(deep: bool, stop: &AtomicBool) -> (Vec<Found>, Vec<String>) {
+    let near = if deep { neighbours() } else { vec![] }; let (out, notes, next) = (Mutex::new(Vec::<Found>::new()), Mutex::new(vec![]), std::sync::atomic::AtomicUsize::new(0));
+    let keep = |f: Found| { let mut o = out.lock().unwrap_or_else(|e| e.into_inner()); if !o.iter().any(|x| x.id == f.id) { o.push(f); } };
+    std::thread::scope(|s| {
+        for _ in 0..if near.is_empty() { 0 } else { 48 } { let _ = std::thread::Builder::new().stack_size(256 << 10).spawn_scoped(s, || while !stop.load(Relaxed) { let Some(ip) = near.get(next.fetch_add(1, Relaxed)) else { break }; match knock(*ip, 350) { Some(Seen::Device(f)) => keep(f), Some(Seen::Mute(m)) => notes.lock().unwrap_or_else(|e| e.into_inner()).push(m), None => {} } }); }
+        let l = ask(RENDERER, Duration::from_millis(2600), &near, stop); let keep = &keep; for u in l { s.spawn(move || if let Some(d) = describe(&u) { keep(d.found); }); }
+    });
+    let mut v = out.into_inner().unwrap_or_default(); v.sort_by_key(|f| (f.kind != "tv", f.name.to_lowercase())); (v, notes.into_inner().unwrap_or_default())
+}
+/// Cherche à l'adresse tapée par l'utilisateur.
+pub fn probe(host: &str, stop: &AtomicBool) -> Result<Found, String> {
+    let ip: Ipv4Addr = host.trim().trim_start_matches("http://").split([':', '/']).next().unwrap_or("").parse().map_err(|_| "Écris l'adresse comme ceci : 192.168.1.30")?;
+    match knock(ip, 1500) { Some(Seen::Device(f)) => return Ok(f), Some(Seen::Mute(m)) => return Err(m), None => {} }
+    if let Some(d) = ask(RENDERER, Duration::from_millis(2500), &[ip], stop).iter().filter(|u| u.contains(&ip.to_string())).find_map(|u| describe(u)) { return Ok(d.found); }
+    Err(format!("Rien ne répond à l'adresse {ip}. Vérifie qu'elle est allumée et que c'est la bonne adresse."))
 }
 
 // ---- commandes de l'appareil --------------------------------------------------------------------
@@ -224,7 +256,7 @@ pub fn run(slot: &Slot, id: &str, url: &str, stop: &AtomicBool) -> Run {
     if stop.load(Relaxed) { slot.flowing.store(false, Relaxed); return Ok(()); }
     slot.set(State::Waiting, "Connexion…"); slot.volume.store(-1, Relaxed); slot.ask.store(-1, Relaxed);
     // Son adresse a pu changer : on le cherche alors par son identifiant.
-    let d = match describe(url).filter(|d| d.found.id == id).or_else(|| ask(id, Duration::from_millis(3200), stop).iter().find_map(|u| describe(u).filter(|d| d.found.id == id))) { Some(d) => d, None => return if stop.load(Relaxed) { Ok(()) } else { rest(slot, "Introuvable : allume l'appareil, puis rallume cette sortie") } };
+    let d = match describe(url).filter(|d| d.found.id == id).or_else(|| ask(id, Duration::from_millis(2600), &[], stop).iter().find_map(|u| describe(u).filter(|d| d.found.id == id))).or_else(|| scan(true, stop).0.into_iter().find(|f| f.id == id).and_then(|f| describe(&f.url))) { Some(d) => d, None => return if stop.load(Relaxed) { Ok(()) } else { rest(slot, "Introuvable : allume l'appareil, puis rallume cette sortie") } };
     let peer = split(&d.play).and_then(|h| address(&h.0)).ok_or(Fail(State::Error, "Adresse de l'appareil illisible".into()))?;
     let me = UdpSocket::bind("0.0.0.0:0").and_then(|s| { s.connect(peer)?; s.local_addr() }).map_err(|_| Fail(State::Error, "Réseau indisponible".into()))?.ip();
     let door = TcpListener::bind((me, 0)).map_err(|e| Fail(State::Error, format!("Port refusé : {e}")))?; let _ = door.set_nonblocking(true);

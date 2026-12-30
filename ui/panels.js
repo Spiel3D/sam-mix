@@ -370,9 +370,10 @@ export function fxPage() {
 
 // ---- son entendu deux fois ----
 /** Applis entendues en direct ET rejouées par Sam Mix dans la même sortie : ça sonne comme une réverb. */
+const reach = (a, b) => a.sends[b.id]?.on && !a.sends[b.id].mute;
 export function doubled() {
   const def = S.dev.find(d => d.output && d.default), same = b => b.output.kind === 'device' && !b.mute && (b.output.id === 'default' || b.output.id === def?.id);
-  return S.cfg.strips.filter(s => ['app', 'group'].includes(s.source.kind) && !s.source.silence && !s.mute).map(s => [s, S.cfg.buses.filter(b => same(b) && s.sends[b.id]?.on && !s.sends[b.id].mute)]).filter(x => x[1].length);
+  return S.cfg.strips.filter(s => ['app', 'group'].includes(s.source.kind) && !s.source.silence && !s.mute).map(s => [s, S.cfg.buses.filter(b => same(b) && b.on && (reach(s, b) || S.cfg.buses.some(n => node(n.id) && n.on && !n.mute && reach(s, n) && reach(n, b))))]).filter(x => x[1].length);
 }
 /** Une carte son captée en entier contient aussi les applis qui ont déjà leur entrée : elles arrivent deux fois. */
 export function captured() {
@@ -389,6 +390,12 @@ export function fixCapture() {
     send({ c: 'remove', id: s.id });
   }); flush();
   toast('Corrigé : chaque appli n’arrive plus qu’une fois. Ctrl + Z pour annuler.');
+}
+/** Windows a choisi de lui-même une sortie du mixeur, souvent en connectant une enceinte ou une télé : ses applis y jouent sans passer par Sam Mix. */
+export function stray() {
+  const def = S.dev.find(d => d.output && d.default), b = def && S.cfg.buses.find(b => b.output.kind === 'device' && b.output.id === def.id) || (def?.kind === 'bluetooth' && S.cfg.buses.find(b => b.output.kind === 'group')); if (!b || !['bluetooth', 'screen'].includes(def.kind) && !b.output.name.match(/\d+"|tv|télé|echo|alexa/i)) return null;
+  const free = S.dev.filter(d => d.output && !d.default && d.kind !== 'bluetooth' && d.kind !== 'cable' && !S.cfg.buses.some(x => x.output.id === d.id || x.output.name === d.name)), h = S.cfg.settings.home;
+  return { b, to: free.find(d => d.id === h.id) || free.find(d => /realtek/i.test(d.name)) || free.find(d => /digital|numérique|spdif/i.test(d.name)) || free[0] || null };
 }
 export function fixDouble() {
   const l = doubled(), names = l.map(([s]) => s.name).join(', ');

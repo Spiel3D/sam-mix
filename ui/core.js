@@ -148,7 +148,8 @@ export function flag(el, id, text) {
 }
 export function toast(text, kind = 'ok') {
   const e = h('div', { className: kind }, text);
-  const box = document.getElementById('toasts'); if (kind === 'ok') box.querySelectorAll('.ok').forEach(x => x.remove()); box.append(e);
+  // Une fenêtre ouverte passe devant tout le reste : les messages vont dedans pour rester lisibles.
+  const box = document.getElementById('toasts'), top = document.querySelector('dialog[open]:last-of-type') || document.body; if (box.parentNode !== top) top.append(box); if (kind === 'ok') box.querySelectorAll('.ok').forEach(x => x.remove()); box.append(e);
   setTimeout(() => e.remove(), kind === 'ok' ? 2600 : 8000);
 }
 
@@ -267,7 +268,7 @@ export function menu(at, items) {
   return m;
 }
 export function dialog(title, body, foot) {
-  const d = h('dialog', { 'aria-label': title, onclose: () => { d.remove(); dragging(false); } }, h('h2', {}, title), h('div', { style: 'margin-top:14px' }, body), foot && h('div', { className: 'foot' }, foot(() => d.close())));
+  const d = h('dialog', { 'aria-label': title, onclose: () => { const t = d.querySelector('#toasts'); if (t) document.body.append(t); d.remove(); dragging(false); } }, h('h2', {}, title), h('div', { style: 'margin-top:14px' }, body), foot && h('div', { className: 'foot' }, foot(() => d.close())));
   document.body.append(d); dragging(true); d.showModal(); return d;
 }
 export function ask(title, label, value, ok, fn) {
