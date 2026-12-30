@@ -20,7 +20,7 @@ use wry::{MemoryUsageLevel, WebContext, WebView, WebViewBuilder, WebViewBuilderE
 use std::time::{Duration, Instant};
 
 /// Edge ouvre beaucoup de choses inutiles ici : page de rechange, traduction, extensions, réseau et son à part.
-const LIGHT: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,SpareRendererForSitePerProcess,Translate,OptimizationHints,MediaRouter,BackForwardCache,AudioServiceOutOfProcess --enable-features=NetworkServiceInProcess2 --renderer-process-limit=1 --disable-extensions --disable-component-update --disable-background-networking --disable-sync --disable-domain-reliability --js-flags=\"--max-semi-space-size=1 --optimize-for-size\"";
+const LIGHT: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,SpareRendererForSitePerProcess,Translate,OptimizationHints,MediaRouter,BackForwardCache,AudioServiceOutOfProcess,UseEcoQoSForBackgroundProcess,IntensiveWakeUpThrottling --disable-renderer-backgrounding --disable-background-timer-throttling --enable-features=NetworkServiceInProcess2 --renderer-process-limit=1 --disable-extensions --disable-component-update --disable-background-networking --disable-sync --disable-domain-reliability --js-flags=\"--max-semi-space-size=1 --optimize-for-size\"";
 /// Fenêtre fermée ou réduite depuis ce temps : l'affichage quitte la mémoire, seul le moteur audio reste.
 const LEAVE_TRAY: Duration = Duration::from_secs(15);
 const LEAVE_MIN: Duration = Duration::from_secs(60);

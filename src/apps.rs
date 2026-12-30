@@ -14,6 +14,8 @@ pub struct Rules {
     pub alone: HashSet<String>,
     /// Types d'applis qui ont leur entrée.
     pub groups: HashSet<String>,
+    /// Appareils qui ont déjà leur propre sortie : la sortie générale ne les joue pas une deuxième fois.
+    pub outs: HashSet<String>,
 }
 
 const CHAT: &[&str] = &["discord", "discordptb", "discordcanary", "teams", "ms-teams", "slack", "zoom", "skype", "telegram", "whatsapp", "whatsapp.root", "signal", "ts3client_win64", "teamspeak", "mumble", "element", "guilded", "webex", "viber", "messenger", "vesktop"];

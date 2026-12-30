@@ -85,19 +85,23 @@ block!(Strip {
 });
 #[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum OutKind { #[default] None, Device, Vban }
-block!(Output { kind: OutKind = OutKind::None, id: String = String::new(), name: String = String::new(), stream: String = "SamMix".into() });
+pub enum OutKind { #[default] None, Device, Vban, /** Nœud : regroupe des entrées et les envoie vers d'autres sorties. */ Node, /** Toutes les enceintes d'un type : `id` = bluetooth. */ Group, /** Télé ou enceinte du réseau : `id` = son identifiant, `url` = sa dernière adresse. */ Net }
+block!(Output { kind: OutKind = OutKind::None, id: String = String::new(), name: String = String::new(), stream: String = "SamMix".into(), url: String = String::new() });
 block!(Bus {
     id: String = String::new(), pos: Pos = None, name: String = "Sortie".into(), color: u8 = 0, output: Output = Output::default(),
     chan: String = "stereo".into(), eq: EqC = EqC::default(), comp: Comp = Comp { threshold: -18.0, ratio: 2.0, attack: 20.0, release: 200.0, ..Comp::default() }, width: Width = Width::default(), pan: f32 = 0.0, limiter: Limiter = Limiter::default(),
     fader: f32 = 0.0, mute: bool = false, delay: f32 = 0.0, listen: bool = false,
+    // Éteinte : l'appareil est rendu, les réglages et les flèches restent. `idle` : minutes de silence avant de rendre une télé, 0 = jamais.
+    on: bool = true, idle: f32 = 5.0, sends: BTreeMap<String, SendTo> = BTreeMap::new(),
 });
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Mix { pub strips: Vec<Strip>, pub buses: Vec<Bus>, pub frames: Vec<Frame>, pub duck: Duck }
 
 block!(Hotkey { id: String = String::new(), label: String = String::new(), keys: Vec<String> = vec![], action: String = "mute".into(), target: String = String::new(), bus: String = String::new(), value: f32 = 3.0 });
-block!(Sound { id: String = String::new(), name: String = String::new(), path: String = String::new(), group: String = String::new(), color: u8 = 0, gain: f32 = 0.0, start: f32 = 0.0, end: f32 = 0.0, fade_in: f32 = 0.0, fade_out: f32 = 0.0, looped: bool = false, mode: String = "restart".into(), alone: bool = false, origin: String = String::new() });
+// Effets d'un son. `tape` : la hauteur suit la vitesse, comme une bande. `v` : saturation, écho, réverbération, coupures. `voice` : une voix en plus.
+block!(SoundFx { on: bool = true, name: String = String::new(), speed: f32 = 1.0, tape: bool = false, semis: f32 = 0.0, reverse: bool = false, bass: f32 = 0.0, treble: f32 = 0.0, voice: String = String::new(), v: Voice = Voice::default() });
+block!(Sound { id: String = String::new(), name: String = String::new(), path: String = String::new(), group: String = String::new(), color: u8 = 0, gain: f32 = 0.0, start: f32 = 0.0, end: f32 = 0.0, fade_in: f32 = 0.0, fade_out: f32 = 0.0, looped: bool = false, mode: String = "restart".into(), alone: bool = false, origin: String = String::new(), fx: Option<SoundFx> = None });
 block!(Sink { id: String = String::new(), name: String = String::new() });
 // Apparence : fond, 12 couleurs, largeur des tranches, parties masquées, ordre du rack.
 block!(Look {
@@ -153,6 +157,10 @@ impl Comp {
     fn clean(&mut self) { let c = self; lim(&mut c.threshold, -60.0, 0.0, -22.0); lim(&mut c.ratio, 1.0, 20.0, 3.0); lim(&mut c.knee, 0.0, 24.0, 6.0); lim(&mut c.attack, 0.1, 200.0, 8.0); lim(&mut c.release, 5.0, 2000.0, 120.0); lim(&mut c.makeup, 0.0, 24.0, 0.0); lim(&mut c.mix, 0.0, 100.0, 100.0); }
     fn params(&self) -> CompP { CompP { on: self.on, threshold: self.threshold, ratio: self.ratio, knee: self.knee, attack: self.attack, release: self.release, makeup: self.makeup, mix: self.mix / 100.0 } }
 }
+impl SoundFx {
+    pub fn active(&self) -> bool { self.on && *self != SoundFx { name: self.name.clone(), v: Voice { id: self.v.id.clone(), name: self.v.name.clone(), color: self.v.color, ..Default::default() }, ..Default::default() } }
+    fn clean(&mut self) { text(&mut self.name, 40); lim(&mut self.speed, 0.25, 4.0, 1.0); lim(&mut self.semis, -24.0, 24.0, 0.0); lim(&mut self.bass, -18.0, 18.0, 0.0); lim(&mut self.treble, -18.0, 18.0, 0.0); self.v.clean(); }
+}
 impl Voice {
     fn clean(&mut self) {
         let v = self; text(&mut v.name, 40);
@@ -161,7 +169,7 @@ impl Voice {
         for x in [&mut v.double_mix, &mut v.ring_mix, &mut v.crush, &mut v.chorus, &mut v.drive, &mut v.echo_mix, &mut v.verb_size, &mut v.verb_mix] { lim(x, 0.0, 100.0, 0.0); }
         lim(&mut v.low, 20.0, 2000.0, 20.0); lim(&mut v.high, 200.0, 20000.0, 20000.0); lim(&mut v.presence, -12.0, 12.0, 0.0); lim(&mut v.echo_time, 1.0, 1900.0, 250.0); lim(&mut v.echo_back, 0.0, 95.0, 30.0); lim(&mut v.gain, -24.0, 24.0, 0.0);
     }
-    fn params(&self) -> VoiceP {
+    pub fn params(&self) -> VoiceP {
         let v = self;
         VoiceP {
             on: true, shift: ShiftP { semis: v.semis, formant: v.formant, mono: v.mono, double: v.double, double_mix: v.double_mix / 100.0, vib_rate: v.vib_rate, vib: v.vib },
@@ -192,7 +200,26 @@ impl EqC {
 fn chan(s: &str) -> Chan { match s { "left" => Chan::Left, "right" => Chan::Right, "mono" => Chan::Mono, "swap" => Chan::Swap, _ => Chan::Stereo } }
 fn fader(db: f32) -> f32 { if db <= FADER_MIN { 0.0 } else { db_to_lin(db) } }
 
+impl SendTo {
+    fn clean(&mut self) {
+        let v = self; lim(&mut v.gain, FADER_MIN, 12.0, 0.0); lim(&mut v.pan, -1.0, 1.0, 0.0); lim(&mut v.width, 2.0, 12.0, 4.0); text(&mut v.label, 40);
+        v.color = v.color.clamp(-1, 11); for b in &mut v.bend { lim(b, -4000.0, 4000.0, 0.0); }
+    }
+    pub fn live(&self) -> bool { self.on && !self.mute }
+}
+impl Bus {
+    pub fn is_node(&self) -> bool { self.output.kind == OutKind::Node }
+    /// Sortie sans fil : rendue dès que plus rien d'allumé ne s'y dirige.
+    pub fn wireless(&self) -> bool { matches!(self.output.kind, OutKind::Net | OutKind::Group) }
+}
 impl Mix {
+    /// Cette entrée arriverait-elle dans sa propre source, directement ou par un nœud ?
+    pub fn loops(&self, s: &Strip, b: &Bus) -> bool { if b.is_node() { self.buses.iter().any(|t| feeds_back(s, t) && b.sends.get(&t.id).is_some_and(SendTo::live)) } else { feeds_back(s, b) } }
+    /// Quelque chose d'allumé se dirige-t-il vers cette sortie ?
+    pub fn fed(&self, b: &Bus) -> bool {
+        let direct = |id: &str| self.strips.iter().any(|s| s.sends.get(id).is_some_and(SendTo::live));
+        direct(&b.id) || self.buses.iter().any(|n| n.is_node() && n.on && !n.mute && n.sends.get(&b.id).is_some_and(SendTo::live) && direct(&n.id))
+    }
     /// Remet toute valeur dans ses bornes : une sauvegarde abîmée ne peut pas casser le son.
     pub fn clean(&mut self) {
         self.strips.truncate(MAX_STRIPS);
@@ -218,12 +245,12 @@ impl Mix {
             s.eq.clean();
             s.sends.retain(|k, _| ids.contains(k));
             clean_pos(&mut s.pos);
-            for v in s.sends.values_mut() {
-                lim(&mut v.gain, FADER_MIN, 12.0, 0.0); lim(&mut v.pan, -1.0, 1.0, 0.0); lim(&mut v.width, 2.0, 12.0, 4.0); text(&mut v.label, 40);
-                v.color = v.color.clamp(-1, 11); for b in &mut v.bend { lim(b, -4000.0, 4000.0, 0.0); }
-            }
+            for v in s.sends.values_mut() { v.clean(); }
         }
+        let real: Vec<String> = self.buses.iter().filter(|b| !b.is_node()).map(|b| b.id.clone()).collect();
         for b in &mut self.buses {
+            if b.is_node() { b.sends.retain(|k, _| real.contains(k)); b.listen = false; b.delay = 0.0; } else { b.sends.clear(); }
+            for v in b.sends.values_mut() { v.clean(); } lim(&mut b.idle, 0.0, 240.0, 5.0); text(&mut b.output.url, 300);
             text(&mut b.name, 40); clean_pos(&mut b.pos);
             lim(&mut b.fader, FADER_MIN, 12.0, 0.0); lim(&mut b.delay, 0.0, 490.0, 0.0);
             lim(&mut b.limiter.ceiling, -24.0, 0.0, -1.0); lim(&mut b.limiter.release, 5.0, 1000.0, 80.0);
@@ -240,7 +267,7 @@ impl Mix {
             let Some(i) = slot(&s.id) else { continue };
             let (mut sends, mut pans) = ([0.0; MAX_BUSES], [0.0; MAX_BUSES]);
             for b in &self.buses {
-                if let (Some(j), Some(x)) = (slot(&b.id), s.sends.get(&b.id)) { if x.on && !x.mute && !feeds_back(s, b) { sends[j] = fader(x.gain); pans[j] = x.pan; } }
+                if let (Some(j), Some(x)) = (slot(&b.id), s.sends.get(&b.id)) { if x.live() && !self.loops(s, b) { sends[j] = fader(x.gain); pans[j] = x.pan; } }
             }
             p.strips[i] = StripP {
                 active: true, trim: db_to_lin(s.trim), chan: chan(&s.chan), invert: s.invert,
@@ -249,7 +276,7 @@ impl Mix {
                 deess: DeessP { on: s.deess.on, freq: s.deess.freq, threshold: s.deess.threshold, range: s.deess.range },
                 comp: s.comp.params(),
                 gen: (s.source.kind == SourceKind::Gen).then(|| GenP { wave: wave(&s.source.wave), freq: s.source.freq }),
-                aec: AecP { on: s.aec.on, from: slot(&s.aec.from).or_else(|| self.buses.iter().find(|b| b.listen).and_then(|b| slot(&b.id))).unwrap_or(0), amount: s.aec.amount / 100.0 }, howl: HowlP { on: s.howl.on, sense: s.howl.sense / 100.0 }, voice: crate::voices::find(voices, &s.voice).map(|v| v.params()).unwrap_or_default(),
+                aec: { let from = slot(&s.aec.from).or_else(|| self.buses.iter().find(|b| b.listen).and_then(|b| slot(&b.id))); AecP { on: s.aec.on && from.is_some(), from: from.unwrap_or(0), amount: s.aec.amount / 100.0 } }, howl: HowlP { on: s.howl.on, sense: s.howl.sense / 100.0 }, voice: crate::voices::find(voices, &s.voice).map(|v| v.params()).unwrap_or_default(),
                 pitch: if s.pitch.on { s.pitch.semis } else { 0.0 }, level: LevelP { on: s.level.on, target: s.level.target, max: s.level.max, speed: s.level.speed },
                 sat: if s.sat.on { s.sat.drive / 100.0 } else { 0.0 }, width: s.width.get(),
                 echo: EchoP { on: s.echo.on, time: s.echo.time, feedback: s.echo.feedback / 100.0, tone: s.echo.tone, mix: s.echo.mix / 100.0, ping: s.echo.ping },
@@ -264,11 +291,17 @@ impl Mix {
         }
         for b in &self.buses {
             let Some(j) = slot(&b.id) else { continue };
-            p.buses[j] = BusP { active: true, eq: b.eq.params(), comp: b.comp.params(), width: b.width.get(), pan: b.pan, lim: LimP { on: b.limiter.on, ceiling: b.limiter.ceiling, release: b.limiter.release }, gain: fader(b.fader), mute: b.mute, chan: chan(&b.chan), delay: (b.delay * 48.0) as usize, listen: b.listen };
+            let (mut nsends, mut npans) = ([0.0; MAX_BUSES], [0.0; MAX_BUSES]);
+            for (k, x) in &b.sends { if let (Some(t), true) = (slot(k).filter(|t| *t < MAX_BUSES), x.live()) { nsends[t] = fader(x.gain); npans[t] = x.pan; } }
+            p.buses[j] = BusP { active: true, eq: b.eq.params(), comp: b.comp.params(), width: b.width.get(), pan: b.pan, lim: LimP { on: b.limiter.on, ceiling: b.limiter.ceiling, release: b.limiter.release }, gain: fader(b.fader), mute: b.mute || !b.on, node: b.is_node(), sends: nsends, pans: npans, chan: chan(&b.chan), delay: (b.delay * 48.0) as usize, listen: b.listen };
             if set.raw { let b = &mut p.buses[j]; b.eq = EqP::default(); b.comp = CompP::default(); b.width = 1.0; }
         }
         p
     }
+}
+fn glide_sends(a: &BTreeMap<String, SendTo>, b: &BTreeMap<String, SendTo>, t: f32) -> BTreeMap<String, SendTo> {
+    let mid = |x: f32, y: f32| x + (y - x) * t; let g = |x: &BTreeMap<String, SendTo>, k: &str| x.get(k).map_or((FADER_MIN, 0.0), |v| (if v.live() { v.gain } else { FADER_MIN }, v.pan));
+    a.keys().chain(b.keys()).map(|k| { let ((x, p), (y, q)) = (g(a, k), g(b, k)); (k.clone(), SendTo { gain: mid(x, y), pan: mid(p, q), ..Default::default() }) }).collect()
 }
 /// Mélange de deux réglages, `t` de 0 à 1 : sert au passage en douceur d'une sauvegarde à l'autre.
 /// Les volumes glissent, ce qui disparaît descend jusqu'au silence, ce qui arrive en part.
@@ -294,16 +327,13 @@ pub fn blend(a: &Mix, b: &Mix, t: f32) -> Mix {
         let Some(o) = a.strips.iter().find(|o| o.id == s.id) else { s.fader = mid(FADER_MIN, s.fader); continue };
         let new = s.clone(); *s = mixed(o, &new, t);
         s.fader = mid(lvl(o.mute, o.fader), lvl(new.mute, new.fader)); s.mute = o.mute && new.mute;
-        s.sends.clear();
-        for k in o.sends.keys().chain(new.sends.keys()) {
-            let g = |x: &Strip| x.sends.get(k).map_or((FADER_MIN, 0.0), |v| (lvl(v.mute || !v.on, v.gain), v.pan));
-            let ((x, p), (y, q)) = (g(o), g(&new)); s.sends.insert(k.clone(), SendTo { gain: mid(x, y), pan: mid(p, q), ..Default::default() });
-        }
+        s.sends = glide_sends(&o.sends, &new.sends, t);
     }
     for s in &mut m.buses {
         let Some(o) = a.buses.iter().find(|o| o.id == s.id) else { s.fader = mid(FADER_MIN, s.fader); continue };
         let new = s.clone(); *s = mixed(o, &new, t);
-        s.fader = mid(lvl(o.mute, o.fader), lvl(new.mute, new.fader)); s.mute = o.mute && new.mute;
+        s.fader = mid(lvl(o.mute || !o.on, o.fader), lvl(new.mute || !new.on, new.fader)); s.mute = o.mute && new.mute; s.on = new.on;
+        s.sends = glide_sends(&o.sends, &new.sends, t);
     }
     for o in &a.strips { if m.strips.len() < MAX_STRIPS && !b.strips.iter().any(|s| s.id == o.id) { let mut o = o.clone(); o.fader = mid(o.fader, FADER_MIN); m.strips.push(o); } }
     for o in &a.buses { if m.buses.len() < MAX_BUSES && !b.buses.iter().any(|s| s.id == o.id) { let mut o = o.clone(); o.fader = mid(o.fader, FADER_MIN); m.buses.push(o); } }
@@ -315,11 +345,17 @@ impl Config {
             chosen: self.apps.iter().filter(|a| a.chosen).map(|a| (a.exe.to_lowercase(), a.kind.clone())).collect(),
             alone: self.mix.strips.iter().filter(|s| s.source.kind == SourceKind::App).map(|s| s.source.id.to_lowercase()).collect(),
             groups: self.mix.strips.iter().filter(|s| s.source.kind == SourceKind::Group && s.source.id != crate::apps::PC).map(|s| s.source.id.clone()).collect(),
+            outs: self.mix.buses.iter().filter(|b| b.output.kind == OutKind::Device).map(|b| b.output.id.clone()).collect(),
         }
     }
-    pub fn board(&self) -> Vec<crate::sounds::SoundP> {
-        use crate::sounds::{frames, gain, Mode, SoundP};
-        self.sounds.iter().map(|s| SoundP { id: s.id.clone(), path: s.path.clone(), gain: gain(s.gain), start: frames(s.start), end: frames(s.end), fade_in: frames(s.fade_in), fade_out: frames(s.fade_out), looped: s.looped, alone: s.alone, mode: match s.mode.as_str() { "toggle" => Mode::Toggle, "overlap" => Mode::Overlap, "hold" => Mode::Hold, _ => Mode::Restart } }).collect()
+    pub fn board(&self) -> Vec<crate::sounds::SoundP> { self.sounds.iter().map(|s| self.sound(s)).collect() }
+    /// Un son prêt à jouer. Avec des effets, la coupe est déjà faite dans le son préparé.
+    pub fn sound(&self, s: &Sound) -> crate::sounds::SoundP {
+        use crate::sounds::{frames, gain, key, Mode, SoundP};
+        let p = SoundP { id: s.id.clone(), path: s.path.clone(), gain: gain(s.gain), start: frames(s.start), end: frames(s.end), fade_in: frames(s.fade_in), fade_out: frames(s.fade_out), looped: s.looped, alone: s.alone, mode: match s.mode.as_str() { "toggle" => Mode::Toggle, "overlap" => Mode::Overlap, "hold" => Mode::Hold, _ => Mode::Restart }, map: [0.0, 1.0] };
+        let Some(fx) = s.fx.as_ref().filter(|f| f.active()) else { return p };
+        let r = crate::render::Recipe { voice: crate::voices::find(&self.voices, &fx.voice), fx: fx.clone(), start: p.start, end: p.end, tail: !s.looped };
+        SoundP { path: key(&s.path, &r), start: 0, end: 0, map: if fx.reverse { [if s.end > 0.0 { s.end } else { -1.0 }, -fx.speed] } else { [s.start, fx.speed] }, ..p }
     }
     pub fn clean(&mut self) {
         if self.version < 2 {
@@ -342,6 +378,7 @@ impl Config {
             if s.id.is_empty() || !seen.insert(s.id.clone()) { s.id = new_id(); seen.insert(s.id.clone()); }
             text(&mut s.name, 60); text(&mut s.group, 40);
             lim(&mut s.gain, -40.0, 24.0, 0.0); lim(&mut s.start, 0.0, 6e5, 0.0); lim(&mut s.end, 0.0, 6e5, 0.0); lim(&mut s.fade_in, 0.0, 10000.0, 0.0); lim(&mut s.fade_out, 0.0, 10000.0, 0.0);
+            if let Some(f) = &mut s.fx { f.clean(); }
             if s.end > 0.0 && s.end < s.start + 20.0 { s.end = s.start + 20.0; }
         }
         let s = &mut self.settings;

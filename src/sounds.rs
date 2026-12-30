@@ -22,11 +22,14 @@ impl std::ops::Deref for Audio {
 }
 impl Audio { fn ram(&self) -> usize { match self { Audio::Ram(v) => v.len() * 2, Audio::Disk(_) => 0 } } }
 pub type Pcm = Arc<Audio>;
+/// Nom d'un son avec effets : son fichier, puis la recette.
+pub fn key(path: &str, r: &crate::render::Recipe) -> String { format!("{path}\u{1}{}", serde_json::to_string(r).unwrap_or_default()) }
+fn file(key: &str) -> &str { key.split('\u{1}').next().unwrap_or(key) }
 /// Fichier préparé pour ce son. Il change de nom si l'original est modifié.
 fn spool(path: &str) -> Option<std::path::PathBuf> {
     use std::hash::{Hash, Hasher};
-    let m = std::fs::metadata(path).ok()?;
-    let mut h = std::hash::DefaultHasher::new(); (1u8, path, m.len(), m.modified().ok()).hash(&mut h);
+    let m = std::fs::metadata(file(path)).ok()?;
+    let mut h = std::hash::DefaultHasher::new(); if path.contains('\u{1}') { crate::render::VERSION.hash(&mut h); } (1u8, path, m.len(), m.modified().ok()).hash(&mut h);
     Some(SPOOL.get()?.join(format!("{:016x}.pcm", h.finish())))
 }
 fn map(f: &std::path::Path) -> Option<Audio> {
@@ -36,17 +39,35 @@ fn map(f: &std::path::Path) -> Option<Audio> {
 fn read(path: &str) -> Result<Audio, String> {
     let f = spool(path);
     if let Some(a) = f.as_deref().and_then(map) { return Ok(a); }
-    let v = crate::player::decode(path)?;
-    if v.len() * 2 <= SMALL { return Ok(Audio::Ram(v)); }
-    let kept = f.and_then(|f| {
-        let t = f.with_extension("tmp"); let bytes = unsafe { std::slice::from_raw_parts(v.as_ptr() as *const u8, v.len() * 2) };
-        std::fs::create_dir_all(f.parent()?).ok()?; std::fs::write(&t, bytes).ok()?; std::fs::rename(&t, &f).ok()?; map(&f)
-    });
-    Ok(kept.unwrap_or(Audio::Ram(v)))
+    let mut w = Keep { path: f, v: vec![], out: None };
+    if let Some((src, r)) = path.split_once('\u{1}') {
+        let r: crate::render::Recipe = serde_json::from_str(r).map_err(|_| "Effets illisibles")?;
+        // Seulement 30 min : un son étiré ne doit pas remplir le disque.
+        let (src, mut n) = (read(src)?, 0usize); crate::render::render(&src, &r, &mut |x| { n += x.len(); if n < 48000 * 2 * 1800 { w.put(x); } });
+    } else { let v = crate::player::decode(path)?; if v.len() * 2 <= SMALL { return Ok(Audio::Ram(v)); } w.put(&v); }
+    w.done()
+}
+/// Garde un petit son en mémoire, écrit un gros au fur et à mesure dans son fichier.
+struct Keep { path: Option<std::path::PathBuf>, v: Vec<i16>, out: Option<(std::fs::File, std::path::PathBuf)> }
+impl Keep {
+    fn put(&mut self, x: &[i16]) { self.v.extend_from_slice(x); if self.v.len() * 2 > SMALL { self.flush(); } }
+    fn flush(&mut self) {
+        use std::io::Write; static N: AtomicU64 = AtomicU64::new(0);
+        if self.out.is_none() { self.out = self.path.as_ref().and_then(|f| { let t = f.with_extension(format!("{}.tmp", N.fetch_add(1, Relaxed))); std::fs::create_dir_all(f.parent()?).ok()?; Some((std::fs::File::create(&t).ok()?, t)) }); }
+        let Some((f, t)) = &mut self.out else { return };
+        if f.write_all(unsafe { std::slice::from_raw_parts(self.v.as_ptr() as *const u8, self.v.len() * 2) }).is_ok() { self.v.clear(); } else { let _ = std::fs::remove_file(t); self.path = None; }
+    }
+    fn done(mut self) -> Result<Audio, String> {
+        if self.out.is_some() && !self.v.is_empty() { self.flush(); }
+        let Some((f, t)) = self.out else { self.v.shrink_to_fit(); return if self.v.is_empty() { Err("Aucun son lisible".into()) } else { Ok(Audio::Ram(self.v)) } };
+        drop(f); let p = self.path.ok_or("Disque plein : ce son ne peut pas être préparé")?;
+        if std::fs::rename(&t, &p).is_err() { let _ = std::fs::remove_file(&t); }
+        map(&p).ok_or_else(|| "Ce son n'a pas pu être préparé".into())
+    }
 }
 
 #[derive(Clone, PartialEq, Debug, Default)]
-pub struct SoundP { pub id: String, pub path: String, pub gain: f32, pub start: usize, pub end: usize, pub fade_in: usize, pub fade_out: usize, pub looped: bool, pub mode: Mode, pub alone: bool }
+pub struct SoundP { pub id: String, pub path: String, pub gain: f32, pub start: usize, pub end: usize, pub fade_in: usize, pub fade_out: usize, pub looped: bool, pub mode: Mode, pub alone: bool, /** Son modifié : position dans l'original = map[0] + position × map[1], en ms (-1 : depuis la fin). */ pub map: [f32; 2] }
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub enum Mode { #[default] Restart, Toggle, Overlap, Hold }
 
@@ -92,8 +113,8 @@ impl Bank {
     }
     /// Efface les sons préparés qui ne servent plus.
     fn sweep(&self) {
-        let used: std::collections::HashSet<_> = self.sounds.lock().unwrap_or_else(|e| e.into_inner()).values().filter_map(|s| spool(&s.path)).collect();
-        self.cache.lock().unwrap_or_else(|e| e.into_inner()).retain(|k, _| spool(k).is_some_and(|f| used.contains(&f)) || std::fs::metadata(k).is_err());
+        let used: std::collections::HashSet<_> = self.sounds.lock().unwrap_or_else(|e| e.into_inner()).values().flat_map(|s| [spool(&s.path), spool(file(&s.path))]).flatten().collect();
+        self.cache.lock().unwrap_or_else(|e| e.into_inner()).retain(|k, _| spool(k).is_some_and(|f| used.contains(&f)) || std::fs::metadata(file(k)).is_err());
         for f in SPOOL.get().and_then(|d| std::fs::read_dir(d).ok()).into_iter().flatten().flatten() { if !used.contains(&f.path()) { let _ = std::fs::remove_file(f.path()); } }
     }
     /// Nouvelle liste. Les sons sont décodés en arrière-plan, les plus petits fichiers d'abord.
@@ -103,8 +124,10 @@ impl Bank {
         if paths.is_empty() { return; }
         let (me, e) = (self.clone(), self.epoch.fetch_add(1, Relaxed) + 1);
         std::thread::spawn(move || {
+            // Pendant qu'on tourne un bouton, seule la dernière position est calculée.
+            std::thread::sleep(Duration::from_millis(250)); if me.epoch.load(Relaxed) != e { return; }
             me.sweep();
-            let mut v: Vec<(u64, String)> = paths.into_iter().filter_map(|p| std::fs::metadata(&p).ok().map(|m| (m.len(), p))).collect();
+            let mut v: Vec<(u64, String)> = paths.into_iter().filter_map(|p| std::fs::metadata(file(&p)).ok().map(|m| (m.len(), p))).collect();
             v.sort();
             for (_, p) in v {
                 if me.epoch.load(Relaxed) != e || me.cache.lock().unwrap_or_else(|e| e.into_inner()).values().map(|v| v.0.len() * 2).sum::<usize>() > DISK { return; }
@@ -158,14 +181,14 @@ impl Board {
     /// Arrête un son, ou tous si `id` est vide.
     pub fn stop(&self, id: &str) { self.voices.lock().unwrap_or_else(|e| e.into_inner()).iter_mut().filter(|v| id.is_empty() || v.p.id == id).for_each(Voice::release); }
     /// Sons en cours : (id, position en ms).
-    pub fn playing(&self) -> Vec<(String, u32)> { self.voices.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|v| v.stop.is_none()).map(|v| (v.p.id.clone(), (v.pos / 48) as u32)).collect() }
+    pub fn playing(&self) -> Vec<(String, u32)> { self.voices.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|v| v.stop.is_none()).map(|v| (v.p.id.clone(), { let t = v.pos as f32 / 48.0; if v.p.map[1] == 0.0 { t } else { let len = v.pcm.len() as f32 / 96.0; let a = if v.p.map[0] < 0.0 { -len * v.p.map[1] } else { v.p.map[0] }; (a + t * v.p.map[1]).max(0.0) } } as u32)).collect() }
 
     pub fn mix(&self, out: &mut [f32]) -> bool {
         out.fill(0.0);
         let live = self.bank.sounds.lock().unwrap_or_else(|e| e.into_inner());
         let mut v = self.voices.lock().unwrap_or_else(|e| e.into_inner());
         for x in v.iter_mut() {
-            if let Some(s) = live.get(&x.p.id) { x.p.gain = s.gain; x.p.looped = s.looped && !self.once; if s.end > 0 { x.end = s.end.min(x.pcm.len() / 2); } }
+            if let Some(s) = live.get(&x.p.id) { x.p.gain = s.gain; x.p.looped = s.looped && !self.once; if s.end > 0 && s.path == x.p.path { x.end = s.end.min(x.pcm.len() / 2); } }
             let dg = (x.p.gain - x.g) / (out.len() / 2) as f32;
             for f in out.chunks_exact_mut(2) {
                 if x.pos >= x.end { if x.p.looped && x.p.start < x.end { x.pos = x.p.start } else { x.stop = Some((0, 1)); break } }

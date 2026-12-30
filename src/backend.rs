@@ -16,7 +16,7 @@ pub use crate::win::audio as platform;
 #[derive(Clone, PartialEq, Debug)]
 pub enum InSpec { None, Device { id: String, name: String }, Loopback { id: String, name: String }, App { exe: String }, File { path: String, looped: bool }, Vban { stream: String }, Gen, Sounds, Group { kind: String } }
 #[derive(Clone, PartialEq, Debug)]
-pub enum OutSpec { None, Device { id: String, name: String }, Vban { host: String, stream: String } }
+pub enum OutSpec { None, Device { id: String, name: String }, Vban { host: String, stream: String }, Group { kind: String }, Net { id: String, url: String } }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Timing { pub margin: usize, pub low: bool }
 impl Timing {
@@ -26,7 +26,7 @@ impl Timing {
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize)]
-pub struct DeviceInfo { pub id: String, pub name: String, pub output: bool, pub default: bool }
+pub struct DeviceInfo { pub id: String, pub name: String, pub output: bool, pub default: bool, /** Sortie : bluetooth, screen, headphones, speakers, cable ou autre. */ pub kind: String }
 #[derive(Clone, PartialEq, Debug, Serialize)]
 pub struct AppInfo { pub exe: String, pub name: String, pub kind: String }
 
@@ -126,7 +126,7 @@ fn swap<S: Clone + PartialEq + Send + 'static>(w: &mut Worker<S>, spec: S, timin
         // L'ancien fil doit avoir fini : une file n'a qu'un seul producteur à la fois.
         if let Some(j) = old { let _ = j.join(); }
         let slot = slot(&sh);
-        slot.drops.store(0, Relaxed); slot.latency.store(0, Relaxed);
+        slot.drops.store(0, Relaxed); slot.latency.store(0, Relaxed); slot.tired.store(false, Relaxed); slot.knock.store(AWAKE.load(Relaxed), Relaxed); slot.volume.store(-1, Relaxed);
         if spec == none { slot.set(State::Off, ""); return; }
         while !stop.load(Relaxed) {
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&sh, &spec, timing, &stop)));
@@ -161,6 +161,8 @@ impl Supervisor {
         swap(&mut self.outs[j], spec, t, OutSpec::None, &self.sh, format!("sortie-{j}"), move |sh, s, t, stop| match s {
             OutSpec::None => Ok(()),
             OutSpec::Vban { host, stream } => crate::vban::send(&sh.outputs[j], host, stream, stop),
+            OutSpec::Group { kind } => platform::run_out_group(&sh.outputs[j], &sh.rules, kind, t, stop),
+            OutSpec::Net { id, url } => crate::net::run(&sh.outputs[j], id, url, stop),
             OutSpec::Device { id, name } => platform::run_output(&sh.outputs[j], id, name, t, stop),
         }, move |sh| &sh.outputs[j]);
     }
@@ -169,6 +171,40 @@ impl Supervisor {
         for w in &self.outs { w.stop.store(true, Relaxed); }
         for j in self.ins.iter_mut().filter_map(|w| w.join.take()).chain(self.outs.iter_mut().filter_map(|w| w.join.take())) { let _ = j.join(); }
     }
+}
+
+/// Faux pendant le démarrage : Sam Mix ne connecte alors aucune enceinte Bluetooth de lui-même.
+pub static AWAKE: AtomicBool = AtomicBool::new(false);
+/// Range une sortie dans une catégorie. `bus` : façon dont elle est branchée, `form` : forme annoncée par Windows.
+pub fn sort_output(name: &str, bus: &str, form: u32) -> &'static str {
+    let n = name.to_lowercase();
+    if bus.to_uppercase().starts_with("BTH") { "bluetooth" } else if n.contains("cable") || n.contains("voicemeeter") || n.contains("virtual") { "cable" }
+    else if form == 9 || ["hdmi", "displayport", "nvidia high definition", "amd high definition"].iter().any(|k| n.contains(k)) { "screen" }
+    else if matches!(form, 3 | 5) || ["casque", "headphone", "headset", "écouteur"].iter().any(|k| n.contains(k)) { "headphones" } else { "speakers" }
+}
+/// Sortie générale Bluetooth : joue sur chaque enceinte dès qu'elle se connecte, sans réglage.
+/// `list` : enceintes connectées en ce moment ; `play` : joue sur l'une d'elles.
+pub fn fan_out(slot: &Slot, stop: &AtomicBool, list: impl Fn() -> Vec<(String, String)>, play: impl Fn(&Slot, &str, &str, &AtomicBool) -> Run + Sync) -> Run {
+    struct Live { id: String, name: String, end: Arc<AtomicBool>, n: usize }
+    std::thread::scope(|sc| {
+        let (play, mut live, mut jobs) = (&play, Vec::<Live>::new(), std::collections::HashMap::<usize, std::thread::ScopedJoinHandle<()>>::new());
+        while !stop.load(Relaxed) {
+            let want = list();
+            live.retain(|l| { let ok = want.iter().any(|w| w.0 == l.id) && !jobs.get(&l.n).is_some_and(|j| j.is_finished()); if !ok { l.end.store(true, Relaxed); } ok });
+            for (id, name) in want {
+                if live.iter().any(|l| l.id == id) { continue; }
+                let Some(n) = (0..slot.subs.len()).find(|n| !live.iter().any(|l| l.n == *n) && jobs.get(n).is_none_or(|j| j.is_finished())) else { break };
+                let (end, q) = (Arc::new(AtomicBool::new(false)), &slot.subs[n]); let (e, i, m) = (end.clone(), id.clone(), name.clone());
+                jobs.insert(n, sc.spawn(move || { let _ = play(q, &i, &m, &e); q.flowing.store(false, Relaxed); }));
+                live.push(Live { id, name, end, n });
+            }
+            let names: Vec<&str> = live.iter().map(|l| l.name.as_str()).collect();
+            if names.is_empty() { slot.set(State::Waiting, "Aucune enceinte connectée"); } else { slot.set(State::Running, &names.join(", ")); slot.flowing.store(true, Relaxed); }
+            nap(stop, 1000);
+        }
+        for l in &live { l.end.store(true, Relaxed); }
+    });
+    Ok(())
 }
 
 /// Part de chaque canal dans la gauche et la droite. `mask` : positions Windows des haut-parleurs, 0 si inconnues.

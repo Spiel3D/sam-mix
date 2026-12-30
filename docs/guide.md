@@ -32,6 +32,17 @@ Une entrée peut être :
 - « Son du PC » : toutes les applis qui n'ont pas déjà leur entrée, donc rien n'arrive en double ;
 - le lanceur de sons, un fichier audio, ou un autre PC du réseau (VBAN).
 
+Une sortie peut être :
+
+- un casque, des enceintes ou un écran branchés au PC ;
+- une enceinte Bluetooth, ou « Toutes les enceintes Bluetooth » : chacune joue dès qu'elle se connecte ;
+- une télé ou une enceinte du réseau (DLNA) ;
+- un câble virtuel, pour Discord et OBS ;
+- un nœud, qui renvoie vers plusieurs sorties ;
+- un autre PC (VBAN).
+
+Le bouton marche / arrêt rend l'appareil sans toucher aux flèches ni aux réglages.
+
 « Écoute » sous une sortie indique qu'elle est pour toi. Le Solo n'agit que sur ces sorties : Discord continue de tout recevoir.
 
 Un nom **rouge** qui clignote : l'entrée s'est arrêtée. Un nom **jaune** : le micro sature.
@@ -41,6 +52,24 @@ Un nom **rouge** qui clignote : l'entrée s'est arrêtée. Un nom **jaune** : le
 ![Branchements](branchements.png)
 
 Tire une flèche d'une entrée vers une sortie pour les relier. Chaque flèche a son propre volume. Les blocs se déplacent, se redimensionnent, et se regroupent dans un cadre.
+
+« Ajouter » ouvre tout ce qui peut entrer et sortir, une couleur par catégorie.
+
+### Les nœuds
+
+Un nœud reçoit les entrées de ton choix et les envoie vers plusieurs sorties. Éteins-le : plus rien ne part. Chaque sortie garde aussi son propre bouton.
+
+### Télé et enceintes du réseau
+
+1. Allume l'appareil et mets-le sur le même réseau que le PC.
+2. Branchements > Ajouter > Télé et enceintes du réseau.
+3. La première fois, Windows demande l'autorisation d'utiliser le réseau : accepte.
+
+Le son arrive avec 1 à 5 secondes de retard. C'est parfait pour la musique, pas pour un jeu ou une vidéo. La télé n'est prise que s'il y a du son, et rendue dès que tu éteins la sortie, que tu l'arrêtes avec la télécommande, ou après 5 minutes de silence. Elle n'est jamais reprise toute seule, même au démarrage du PC.
+
+### Enceintes Bluetooth et Alexa
+
+Jumelle l'enceinte une fois dans Windows. Elle apparaît ensuite dans Ajouter > Bluetooth. Allumer sa sortie la connecte, l'éteindre la libère pour ton téléphone.
 
 ## L'égaliseur
 
@@ -72,7 +101,7 @@ La page **Effets actifs** montre d'un coup tout ce qui agit sur chaque canal. «
 
 ## Régler son micro
 
-- **Réglage auto** : tais-toi 3 secondes, parle 8 secondes. Sam Mix règle le gain, le bruit, la porte, l'égaliseur, le dé-esseur et le compresseur, et explique chaque choix. Compare Avant et Après, puis Garder.
+- **Réglage auto** (dans Préréglages) : tais-toi 3 secondes, parle 8 secondes. Sam Mix règle le gain, le bruit, la porte, l'égaliseur, le dé-esseur et le compresseur, et explique chaque choix. Compare Avant et Après, puis Garder.
 - **Tester ma voix** : ta voix tourne en boucle pendant que tu tournes les boutons. Les autres ne t'entendent pas pendant ce temps.
 - **Préréglages** : des réglages tout faits pour Discord, le stream, le chant, les films, les jeux…
 
@@ -82,11 +111,13 @@ La page **Effets actifs** montre d'un coup tout ce qui agit sur chaque canal. «
 
 « Écouter » joue le son pour toi seul. « Envoyer » le joue pour les autres. Clique un son pour couper son début ou sa fin, régler son volume, son fondu, sa touche et sa couleur. Formats lus : MP3, WAV, FLAC, AAC, M4A, OGG et AIFF.
 
+« Éditer » ouvre les effets du son : vitesse, hauteur, graves et aigus, saturation, voix, écho, réverb, à l'envers, et 18 effets tout prêts (Téléphone, Cathédrale, Démon, Écureuil…). « Garder les deux » laisse l'original à côté de la version modifiée.
+
 « Garder 30 secondes » permet de récupérer après coup ce qui vient d'être dit. Rien n'est écrit sur le disque tant que tu ne cliques pas.
 
 ## Le Stream Deck
 
-Page Raccourcis > Stream Deck > « Installer le plugin Stream Deck », puis ferme et rouvre le logiciel Stream Deck.
+Réglages > Raccourcis > Stream Deck > « Installer », puis ferme et rouvre le logiciel Stream Deck.
 
 | Touche | Effet |
 |---|---|
@@ -98,11 +129,11 @@ Page Raccourcis > Stream Deck > « Installer le plugin Stream Deck », puis ferm
 | Charger une sauvegarde | Charge une sauvegarde Sam Mix |
 | Enregistrer | Démarre ou arrête l'enregistrement |
 
-Sans Stream Deck, les mêmes actions se mettent sur des touches du clavier, dans la page Raccourcis.
+Sans Stream Deck, les mêmes actions se mettent sur des touches du clavier, dans Réglages > Raccourcis.
 
 ## Les sauvegardes
 
-La page Sauvegardes garde tes configurations à la main et trois copies automatiques. Le changement se fait en fondu. « Tout exporter » met réglages, sauvegardes et sons dans un seul fichier, pour changer de PC.
+Réglages > Sauvegardes garde tes configurations à la main et trois copies automatiques. Le changement se fait en fondu. « Tout exporter » met réglages, sauvegardes et sons dans un seul fichier, pour changer de PC.
 
 ## Tous les gestes et raccourcis
 
@@ -165,7 +196,7 @@ Cette liste est aussi dans l'appli : appuie sur `?`.
 | Ce que tu fais | Ce que ça donne |
 |---|---|
 | Clic molette sur une flèche | L’enlever |
-| Clic molette sur un bloc | Le couper |
+| Clic molette sur un bloc | Le couper, ou éteindre une sortie |
 | Double-clic sur un bloc | Le réduire |
 | Alt + molette sur une flèche | Son volume |
 | Tirer le coin d’un bloc | Changer sa taille |
@@ -190,7 +221,7 @@ Cette liste est aussi dans l'appli : appuie sur `?`.
 
 | Ce que tu fais | Ce que ça donne |
 |---|---|
-| Ctrl + 1 à 7 | Changer de page |
+| Ctrl + 1 à 5 | Changer de page |
 | Ctrl + Z  /  Y | Annuler, rétablir |
 | Ctrl + S | Sauvegarder |
 | ? ou F1 | Cette aide |
@@ -204,7 +235,9 @@ Cette liste est aussi dans l'appli : appuie sur `?`.
 - *L'appli s'entend en direct et par Sam Mix.* Une barre jaune propose de corriger. L'appli concernée doit utiliser la sortie « Par défaut » dans ses propres réglages. Pour vérifier, coupe tes sorties dans Sam Mix : tu ne dois plus rien entendre.
 - *Windows ajoute un effet avant Sam Mix.* Couper la sortie de Windows n'arrête pas cet effet. Va dans Paramètres > Système > Son, ouvre ta sortie par défaut, puis mets « Améliorations audio » sur « Désactivé » et « Son spatial » sur « Désactivé ».
 
-**Ça craque.** Réglages > Latence sûre.
+**La télé ne reçoit rien.** Autorise Sam Mix dans le pare-feu de Windows (Sécurité Windows > Pare-feu > Autoriser une application), puis rallume la sortie.
+
+**Ça craque.** Réglages > Son > Latence sûre.
 
 **On m'entend en écho.** Le micro reprend tes enceintes : allume l'Anti-écho, ou mets un casque. Laisse-lui une demi-minute de son pour apprendre ta pièce.
 

@@ -4,6 +4,7 @@ import { eqPanel } from './eq.js';
 import { cards, fold, shrink, folded, keepSize } from './layout.js';
 import { PRESETS, OFF } from './presets.js';
 import { trial, autoMic } from './voix.js';
+import { from, node, origins, say, power } from './core.js';
 
 const pct = (def, max) => K.pct(def, max);
 // Chaque traitement : libellé, explication, boutons, indice du vumètre de réduction.
@@ -31,7 +32,7 @@ const mic = c => ['device', 'vban'].includes(c.source.kind);
 const FAMILIES = [['Nettoyage', ['howl', 'aec', 'denoise', 'gate']], ['Voix et couleur', ['voice', 'pitch', 'deess', 'sat']], ['Volume', ['comp', 'level', 'duck', 'limiter']], ['Espace', ['width', 'delay', 'echo', 'reverb']]];
 const ROUTE = ['input', 'output', 'sends', 'recv'];
 let page = 'Nettoyage';
-const shown = (c, t) => { const st = !!strip(c.id); return { input: st, sends: st, output: !st, recv: !st, voice: st && (mic(c) || !!c.voice), howl: st && (mic(c) || c.howl.on), aec: st && (mic(c) || c.aec.on), pitch: st && (!mic(c) || c.pitch.on), duck: st }[t] ?? t in c; };
+const shown = (c, t) => { const st = !!strip(c.id); return { input: st, sends: st, output: !st, recv: !st, voice: st && (mic(c) || !!c.voice), howl: st && (mic(c) || c.howl.on), aec: st && (mic(c) || c.aec.on), pitch: st && (!mic(c) || c.pitch.on), duck: st, delay: !st && !node(c.id) }[t] ?? t in c; };
 const isOn = (c, t) => t === 'voice' ? !!c.voice : t === 'duck' ? c.duck.on && !c.duckKey && S.cfg.settings.ducking : t === 'delay' ? c.delay > 0 : c[t]?.on;
 /** Allume un effet. L'anti-écho ne sert qu'une entrée à la fois : il quitte les autres. */
 function light(c, base, t, v) { if (t === 'aec' && v) for (const o of S.cfg.strips) if (o.id !== c.id && o.aec.on) { set(['strips', o.id, 'aec', 'on'], false); toast(`L’anti-écho sert une seule entrée à la fois : il quitte ${o.name}`, 'warn'); } set([...base, t, 'on'], v); }
@@ -62,7 +63,6 @@ export function selected() {
   const root = h('section', { id: 'sel', c: c.color, 'aria-label': `Réglages de ${c.name}` },
     h('div', { id: 'chain' }, h('div', { className: 'who' }, h('span', { className: 'cut' }, c.name)), tab('eq', 'Égaliseur'), tab('rack', 'Effets'), tab('route', 'Où va le son'), h('span', { className: 'grow' }),
       t === 'eq' && press(c.eq.on ? 'Égaliseur allumé' : 'Égaliseur éteint', c.eq.on, () => { set([...base, 'eq', 'on'], !c.eq.on); hooks.panel(); }, { className: 'ear eqon' }),
-      isMic && h('button', { className: 'fam', title: 'Tu parles 10 secondes, Sam Mix règle le gain, le bruit, la porte, l’égaliseur et le compresseur', onclick: () => autoMic(c) }, 'Réglage auto'),
       isMic && h('button', { className: 'fam', title: 'T’enregistre 5 secondes, puis te les rejoue en boucle pendant que tu règles tes effets', onclick: () => trial(c) }, 'Tester ma voix'),
       h('button', { className: 'fam', onclick: () => gallery(c) }, 'Préréglages'),
       h('button', { className: 'fam', 'aria-pressed': String(!!S.full), title: S.full ? 'Remontrer les tranches (Échap)' : 'Cacher les tranches pour voir en grand', onclick: () => { S.full = !S.full; document.getElementById('mix')?.classList.toggle('full', S.full); hooks.panel(); } }, S.full ? 'Quitter le plein écran' : 'Plein écran')),
@@ -105,7 +105,7 @@ export function gallery(c) {
   };
   const q = h('input', { type: 'search', placeholder: 'Chercher', oninput: e => { find = e.target.value.trim().toLowerCase(); draw(); } });
   const save = () => { const cur = chan(c.id), v = structuredClone(Object.fromEntries(keys.filter(x => x in cur).map(x => [x, cur[x]]))); ask('Enregistrer mes réglages', 'Nom du préréglage', '', 'Enregistrer', name => { set(['presets'], [...S.cfg.presets, { id: '', name, kind: k, v }]); flush(); cat = 'Les miens'; setTimeout(draw, 250); }); };
-  const d = dialog('Préréglages pour ' + c.name, h('div', { className: 'gallery' }, h('div', { className: 'left' }, q, cats), list), x => [h('button', { onclick: save }, 'Enregistrer mes réglages actuels'), h('span', { className: 'grow' }), h('button', { onclick: () => put(OFF[k], 'off') }, 'Tout éteindre'), h('button', { onclick: () => put(before, null) }, 'Revenir comme avant'), h('button', { className: 'main', onclick: x }, 'Garder')]);
+  const d = dialog('Préréglages pour ' + c.name, h('div', { className: 'gallery' }, h('div', { className: 'left' }, q, cats, k === 'mic' && h('button', { className: 'auto1', title: 'Tu parles 10 secondes, Sam Mix règle le gain, le bruit, la porte, l’égaliseur et le compresseur', onclick: () => { d.close(); autoMic(chan(c.id)); } }, h('b', {}, 'Réglage auto'), h('span', {}, 'Parle 10 secondes, Sam Mix règle tout'))), list), x => [h('button', { onclick: save }, 'Enregistrer mes réglages actuels'), h('span', { className: 'grow' }), h('button', { onclick: () => put(OFF[k], 'off') }, 'Tout éteindre'), h('button', { onclick: () => put(before, null) }, 'Revenir comme avant'), h('button', { className: 'main', onclick: x }, 'Garder')]);
   d.classList.add('large'); draw(); q.blur();
 }
 // Un dessin par effet, pour le reconnaître d'un coup d'œil.
@@ -133,7 +133,7 @@ function head(c, base, t, big, small) {
 const tiny = o => ({ ...o, small: true });
 const bits = (c, base, t, small) => { const o = v => small ? tiny(v) : v, ks = l => { l[0]?.classList.add('lead'); return l; }; return [
   t === 'duck' ? (c.duckKey ? [h('p', { className: 'dim' }, 'Quand ce canal parle, les autres baissent.')] : ks([knob('De combien', [...base, 'duck', 'amount'], o(K.db(-60, 0, -12))), knob('Seuil', ['duck', 'threshold'], o(K.db(-70, 0, -38))), knob('Remontée', ['duck', 'release'], o(K.ms(10, 5000, 500)))])) : ks(FX[t][2].map(([k, l, v]) => knob(l, [...base, t, k], o(v)))),
-  t === 'aec' && h('div', { className: 'field spk' }, h('span', {}, 'Mes enceintes'), choose([['', `Auto (${S.cfg.buses.find(b => b.listen)?.name || 'aucune'})`], ...S.cfg.buses.map(b => [b.id, b.name])], c.aec.from, v => { set([...base, 'aec', 'from'], v); hooks.panel(); })),
+  t === 'aec' && h('div', { className: 'field spk' }, h('span', {}, 'Mes enceintes'), choose([['', `Auto (${S.cfg.buses.find(b => b.listen)?.name || 'aucune'})`], ...S.cfg.buses.filter(b => !node(b.id)).map(b => [b.id, b.name])], c.aec.from, v => { set([...base, 'aec', 'from'], v); hooks.panel(); })),
   t === 'echo' && check('Rebondit', [...base, 'echo', 'ping']),
   t === 'comp' && strip(c.id) && h('label', { className: 'check' }, h('input', { type: 'checkbox', checked: c.compFirst, onchange: e => set([...base, 'compFirst'], e.target.checked) }), 'Avant l’EQ'),
   t === 'duck' && h('label', { className: 'check', title: 'Quand ce canal parle, les autres baissent' }, h('input', { type: 'checkbox', checked: c.duckKey, onchange: e => { set([...base, 'duckKey'], e.target.checked); hooks.panel(); } }), 'C’est une voix'),
@@ -279,21 +279,22 @@ function draw(t, cv, c, col, v, full) {
 // ---- où va le son ----
 /** Une ligne par sortie (ou par entrée, vu d'une sortie) : interrupteur, nom, niveau, et ce qui passe en direct. */
 function lane(s, b, other) {
-  const bad = S.blocked.has(s.id + '>' + b.id), v = s.sends[b.id], on = !!v?.on && !v.mute && !bad, p = ['strips', s.id, 'sends', b.id, 'gain'], io = other.source || other.output, flow = h('i', { className: 'lvl' }), out = h('output', { title: 'Clique pour taper le niveau' }, on ? dB(v.gain) : '');
+  const bad = S.blocked.has(s.id + '>' + b.id), v = s.sends[b.id], on = !!v?.on && !v.mute && !bad, p = [listOf(s.id), s.id, 'sends', b.id, 'gain'], io = other.source || other.output, flow = h('i', { className: 'lvl' }), out = h('output', { title: 'Clique pour taper le niveau' }, on ? dB(v.gain) : '');
   const flip = () => bad ? toast('Cette entrée réécoute déjà cette sortie : ça ferait un larsen.', 'warn') : send({ c: 'link', from: s.id, to: b.id });
   const r = h('input', { type: 'range', min: -60, max: 12, step: .5, value: v?.gain ?? 0, disabled: !on, 'aria-label': 'Niveau vers ' + other.name, title: 'Double-clic : taper. Ctrl + clic : 0 dB.' }), fill = () => r.style.setProperty('--p', (r.value - -60) / 72 * 100 + '%'), put = g => { g = +clamp(g, -60, 12).toFixed(1); set(p, g); r.value = g; fill(); out.textContent = dB(g); };
   fill(); r.addEventListener('input', () => put(+r.value)); if (on) { tune(r, out, { val: () => get(p) ?? 0, apply: put, def: 0, fmt: dB, unit: 'db', label: 'Niveau vers ' + other.name }); r.addEventListener('wheel', e => { e.preventDefault(); put((get(p) ?? 0) - Math.sign(e.deltaY || e.deltaX) * (e.shiftKey ? .1 : S.cfg.settings.look.wheel)); }, { passive: false }); }
   const el = h('div', { className: 'lane' + (on ? ' on' : ''), c: other.color, 'data-lane': other.id, onclick: e => { if (!on && !e.target.closest('button')) flip(); } }, h('button', { className: 'tg', role: 'switch', 'aria-checked': String(on), 'aria-label': other.name, title: on ? 'Débrancher' : 'Relier', onclick: flip }),
-    h('div', { className: 'nm' }, h('b', { className: 'cut' }, other.name), h('span', { className: 'cut dim' }, bad ? 'Impossible : ferait un larsen' : io.kind === 'none' ? 'Rien de branché' : io.name || io.id)), on ? r : h('span', { className: 'dim off' }, bad ? '' : 'Clique pour relier'), out, flow);
-  el.on = on; el.col = other.color; el.tick = () => { const m = S.m.s[s.id], d = on && m ? Math.max(m[2], m[3]) + (get(p) ?? 0) : -60; el.lvl = clamp((d + 60) / 60, 0, 1); flow.style.transform = `scaleX(${el.lvl})`; };
+    h('div', { className: 'nm' }, h('b', { className: 'cut' }, other.name), h('span', { className: 'cut dim' }, bad ? 'Impossible : ferait un larsen' : other.output ? say(other) : io.kind === 'none' ? 'Rien de branché' : io.name || io.id)), on ? r : h('span', { className: 'dim off' }, bad ? '' : 'Clique pour relier'), out, flow);
+  el.on = on; el.col = other.color; el.tick = () => { const m = strip(s.id) ? S.m.s[s.id]?.slice(2, 4) : S.m.b[s.id], d = on && m ? Math.max(m[0], m[1]) + (get(p) ?? 0) : -60; el.lvl = clamp((d + 60) / 60, 0, 1); flow.style.transform = `scaleX(${el.lvl})`; };
   return el;
 }
 /** À gauche d'où vient le son, à droite où il part. Les traits s'épaississent avec le niveau et s'allument quand du son passe. */
 function routeView(c, base) {
+  if (node(c.id)) return nodeView(c);
   const st = !!strip(c.id), io = st ? c.source : c.output, bits = (st ? inputBits : outputBits)(c, base).slice(1), knobs = bits.filter(b => b.classList.contains('knob')), rest = bits.filter(b => !b.classList.contains('knob'));
-  const lanes = st ? S.cfg.buses.map(b => lane(c, b, b)) : S.cfg.strips.map(s => lane(s, c, s)), flow = h('i', { className: 'lvl' }), n = lanes.filter(l => l.on).length;
-  const end = h('section', { className: 'end' }, h('div', { className: 'who2' }, h('span', { className: 'gly', html: icon(st ? 'input' : 'output') }), h('div', { className: 'nm grow' }, h('b', { className: 'cut', title: io.name }, io.kind === 'none' ? 'Rien de branché' : io.name || io.id), h('span', { className: 'dim' }, st ? 'D’où vient le son' : 'L’appareil qui joue le son')),
-    !st && h('button', { onclick: () => send({ c: 'tone', id: c.id }) }, 'Tester'), h('button', { onclick: () => hooks.pickFor(c.id) }, 'Changer')), h('div', { className: 'track2' }, flow), h('div', { className: 'set' }, knobs, rest.filter(b => b.classList.contains('field'))), h('div', { className: 'sec', style: 'gap:9px' }, rest.filter(b => !b.classList.contains('field'))));
+  const lanes = st ? S.cfg.buses.map(b => lane(c, b, b)) : origins().map(s => lane(s, c, s)), flow = h('i', { className: 'lvl' }), n = lanes.filter(l => l.on).length;
+  const end = h('section', { className: 'end' }, h('div', { className: 'who2' }, h('span', { className: 'gly', html: icon(st ? 'input' : 'output') }), h('div', { className: 'nm grow' }, h('b', { className: 'cut', title: io.name }, st ? (io.kind === 'none' ? 'Rien de branché' : io.name || io.id) : say(c)), st && h('span', { className: 'dim' }, 'D’où vient le son')),
+    !st && power(c), !st && h('button', { onclick: () => send({ c: 'tone', id: c.id }) }, 'Tester'), h('button', { onclick: () => hooks.pickFor(c.id) }, 'Changer')), h('div', { className: 'track2' }, flow), h('div', { className: 'set' }, knobs, rest.filter(b => b.classList.contains('field'))), h('div', { className: 'sec', style: 'gap:9px' }, rest.filter(b => !b.classList.contains('field'))));
   const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), wires = lanes.map(l => { const w = document.createElementNS(NS, 'path'); w.style.setProperty('--c', `var(--c${l.col})`); svg.append(w); return w; }); svg.setAttribute('class', 'rwires');
   const list = h('section', { className: 'lanes' }, h('div', { className: 'cap2 dim' }, st ? (n ? `Part vers ${n} sortie${n > 1 ? 's' : ''}` : 'Ne part nulle part') : (n ? `Reçoit ${n} entrée${n > 1 ? 's' : ''}` : 'Ne reçoit rien')), lanes, h('button', { className: 'addl', onclick: () => st ? hooks.addOutput() : hooks.addSource() }, st ? 'Ajouter une sortie' : 'Ajouter une entrée'));
   const root = h('div', { className: 'route' + (st ? '' : ' back') }, st ? [end, svg, list] : [list, svg, end]);
@@ -302,9 +303,19 @@ function routeView(c, base) {
   new ResizeObserver(lay).observe(root); list.addEventListener('scroll', lay, { passive: true }); end.addEventListener('scroll', lay, { passive: true });
   root.tick = () => {
     const v = (st ? S.m.s : S.m.b)[c.id]; if (v) flow.style.transform = `scaleX(${clamp((Math.max(v[0], v[1]) + 60) / 60, 0, 1)})`;
-    lanes.forEach((l, i) => { l.tick(); const s = st ? c : strip(l.dataset.lane), g = l.on ? s?.sends[st ? l.dataset.lane : c.id]?.gain ?? 0 : 0; wires[i].style.strokeWidth = l.on ? 2 + (g + 60) / 72 * 7 : 1.5; wires[i].style.strokeOpacity = l.on ? .3 + .7 * l.lvl : .5; wires[i].classList.toggle('no', !l.on); });
+    lanes.forEach((l, i) => { l.tick(); const s = st ? c : from(l.dataset.lane), g = l.on ? s?.sends[st ? l.dataset.lane : c.id]?.gain ?? 0 : 0; wires[i].style.strokeWidth = l.on ? 2 + (g + 60) / 72 * 7 : 1.5; wires[i].style.strokeOpacity = l.on ? .3 + .7 * l.lvl : .5; wires[i].classList.toggle('no', !l.on); });
   };
   return root;
+}
+
+/** Vue d'un nœud : ce qu'il reçoit à gauche, là où il l'envoie à droite. */
+function nodeView(c) {
+  const ins = S.cfg.strips.map(s => lane(s, c, s)), outs = S.cfg.buses.filter(b => !node(b.id)).map(b => lane(c, b, b)), n = l => l.filter(x => x.on).length;
+  const all = on => h('button', { onclick: () => send({ c: 'powerAll', id: c.id, on }) }, on ? 'Tout allumer' : 'Tout éteindre');
+  const root = h('div', { className: 'route knot' }, h('section', { className: 'lanes' }, h('div', { className: 'cap2 dim' }, n(ins) ? `Reçoit ${n(ins)} entrée${n(ins) > 1 ? 's' : ''}` : 'Ne reçoit rien'), ins),
+    h('div', { className: 'mid2' }, power(c, true), h('span', { className: 'dim' }, 'Éteint, plus rien ne passe.')),
+    h('section', { className: 'lanes' }, h('div', { className: 'cap2 dim row' }, h('span', { className: 'grow' }, n(outs) ? `Envoie vers ${n(outs)} sortie${n(outs) > 1 ? 's' : ''}` : 'N’envoie nulle part'), n(outs) > 0 && [all(true), all(false)]), outs));
+  root.tick = () => [...ins, ...outs].forEach(l => l.tick()); return root;
 }
 
 const merge = (id, v) => send({ c: 'merge', id, v });
@@ -410,40 +421,21 @@ function inputBits(c, base) {
 }
 function silence(c, base) {
   const ok = S.cfg.settings.sink.name;
-  return h('label', { className: 'check', style: 'max-width:300px' }, h('input', { type: 'checkbox', checked: c.source.silence, onchange: e => { if (e.target.checked && !ok) { e.target.checked = false; toast('Choisis d’abord une « sortie muette » dans Réglages', 'warn'); return; } set([...base, 'source', 'silence'], e.target.checked); } }), h('span', {}, c.source.kind === 'group' ? 'Couper le son direct de ces applis' : 'Couper le son direct de l’appli', h('br'), h('small', { className: 'dim' }, 'Tu ne l’entends plus qu’à travers le mixeur.')));
+  return h('label', { className: 'check', style: 'max-width:300px' }, h('input', { type: 'checkbox', checked: c.source.silence, onchange: e => { if (e.target.checked && !ok) { e.target.checked = false; toast('Choisis d’abord une « sortie muette » dans Réglages, Son', 'warn'); return; } set([...base, 'source', 'silence'], e.target.checked); } }), h('span', {}, c.source.kind === 'group' ? 'Couper le son direct de ces applis' : 'Couper le son direct de l’appli', h('br'), h('small', { className: 'dim' }, 'Tu ne l’entends plus qu’à travers le mixeur.')));
 }
 function outputBits(c, base) {
   return [h('div', { className: 'field' }, h('span', { className: 'cut', style: 'max-width:200px', title: c.output.name }, c.output.kind === 'none' ? 'Rien de branché' : c.output.name || c.output.id), h('div', { className: 'row' }, h('button', { onclick: () => hooks.pickFor(c.id) }, 'Changer'), h('button', { onclick: () => send({ c: 'tone', id: c.id }) }, 'Tester'))),
     knob('Balance', [...base, 'pan'], PAN), field('Canaux', choose(CH_OPT, c.chan, v => set([...base, 'chan'], v), { style: 'width:150px' })),
     h('label', { className: 'check', title: 'Le bouton Solo ne change que ces sorties. Discord continue de tout recevoir.' }, h('input', { type: 'checkbox', checked: c.listen, onchange: e => { set([...base, 'listen'], e.target.checked); refresh(); } }), 'Sortie d’écoute'),
-    c.output.kind === 'vban' && field('Nom du flux', h('input', { type: 'text', value: c.output.stream, maxLength: 16, onchange: e => set([...base, 'output', 'stream'], e.target.value) }))].filter(Boolean);
+    c.output.kind === 'net' && [devVol(c), field('Rendre l’appareil après', choose([[1, '1 minute sans son'], [3, '3 minutes sans son'], [5, '5 minutes sans son'], [15, '15 minutes sans son'], [60, '1 heure sans son'], [0, 'Jamais']], c.idle, v => set([...base, 'idle'], +v)))],
+    c.output.kind === 'vban' && field('Nom du flux', h('input', { type: 'text', value: c.output.stream, maxLength: 16, onchange: e => set([...base, 'output', 'stream'], e.target.value) }))].flat().filter(Boolean);
 }
-
-// ---- choix d'une source ou d'une sortie ----
-export function pickSource(done, add) {
-  let d; const ins = S.dev.filter(x => !x.output), outs = S.dev.filter(x => x.output);
-  const b = (name, src, sub) => h('button', { onclick: () => { d.close(); done(src, name); } }, h('b', { className: 'cut', style: 'display:block' }, name), sub && h('small', { className: 'dim cut', style: 'display:block' }, sub));
-  const text = (label, ph, fn) => { const i = h('input', { type: 'text', placeholder: ph, className: 'grow' }); const go = () => { if (i.value.trim()) { d.close(); fn(i.value.trim()); } }; i.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); go(); } }; return h('div', { className: 'row' }, h('span', { style: 'width:200px' }, label), i, h('button', { onclick: go }, 'Utiliser')); };
-  d = dialog(add ? 'Ajouter une entrée' : 'Changer la source', h('div', { className: 'sec', style: 'width:700px;max-width:100%;gap:18px' },
-    !S.cfg.strips.some(s => s.source.kind === 'group' && s.source.id === 'other') && h('div', { className: 'sec' }, h('h3', {}, 'Tout le son du PC'), h('div', { className: 'choices one' }, b('Son du PC', { kind: 'group', id: 'other', name: 'Son du PC' }, 'Toutes les applis, sauf celles qui ont déjà leur entrée. Aucune carte son ni pilote à choisir.'))),
-    h('div', { className: 'sec' }, h('div', { className: 'row' }, h('h3', { className: 'grow' }, 'Un type d’applis'), h('button', { onclick: () => { d.close(); sortApps(); } }, 'Classer mes applis')), h('div', { className: 'choices' }, S.types.filter(([k]) => k !== 'other' && !S.cfg.strips.some(s => s.source.kind === 'group' && s.source.id === k)).map(([k, n]) => b(n, { kind: 'group', id: k, name: n }, S.cfg.apps.filter(a => a.kind === k).map(a => a.name || a.exe).join(', ') || { games: 'Tous les jeux que tu lances', chat: 'Discord, Teams, WhatsApp…', music: 'Spotify, Deezer…', web: 'Chrome, Edge, Firefox…', video: 'VLC, OBS, montage…', other: 'Tout le reste' }[k])))),
-    h('div', { className: 'sec' }, h('h3', {}, 'Une appli précise'), S.apps.length ? h('div', { className: 'choices' }, S.apps.map(a => b(a.name, { kind: 'app', id: a.exe, name: a.name }, a.exe))) : null, h('p', { className: 'dim' }, 'Ton appli n’est pas là ? Fais-lui jouer un son, elle apparaîtra ici.')),
-    h('div', { className: 'sec' }, h('h3', {}, 'Un micro ou une entrée'), h('div', { className: 'choices' }, b('Micro par défaut', { kind: 'device', id: 'default', name: 'Micro par défaut de Windows' }, 'Suit le choix de Windows'), ins.map(x => b(x.name, { kind: 'device', id: x.id, name: x.name })))),
-    h('div', { className: 'sec' }, h('h3', {}, 'Tout ce qui sort d’une carte son'), h('div', { className: 'choices' }, outs.map(x => b(x.name, { kind: 'loopback', id: x.id, name: x.name })))),
-    h('div', { className: 'sec' }, h('h3', {}, 'Autre'), h('div', { className: 'choices' }, !S.cfg.strips.some(s => s.source.kind === 'sounds') && b('Lanceur de sons', { kind: 'sounds', name: 'Lanceur de sons' }), b('Musique ou fichier audio', { kind: 'file', name: '' }, 'Lecteur avec pause et avance'), b('Générateur', { kind: 'gen', name: 'Générateur', wave: 'sine', freq: 440 }, 'Sinus, bruit rose, balayage')),
-      text('Un autre PC (VBAN)', 'Nom du flux', v => done({ kind: 'vban', id: v, name: 'VBAN ' + v }, v)))), c => h('button', { onclick: c }, 'Annuler'));
+/** Volume de la télé ou de l'enceinte elle-même, comme avec sa télécommande. */
+function devVol(c) {
+  const at = () => S.st.dev[c.id]?.[4] ?? -1, out = h('output', {}), r = h('input', { type: 'range', min: 0, max: 100, 'aria-label': 'Volume de l’appareil', oninput: () => { hold = performance.now(); out.textContent = r.value; send({ c: 'netVol', id: c.id, v: +r.value }); } }); let hold = 0;
+  const f = h('div', { className: 'field devv' }, h('span', {}, 'Volume de l’appareil'), h('div', { className: 'row' }, r, out)), t = setInterval(() => { if (!f.isConnected) { if (f.was) clearInterval(t); return; } f.was = true; const v = at(); r.disabled = v < 0; if (performance.now() - hold > 2500) { if (v >= 0) r.value = v; out.textContent = v < 0 ? '–' : v; } }, 300);
+  return f;
 }
-export function pickOutput(done, add) {
-  let d; const b = (name, o, sub) => h('button', { onclick: () => { d.close(); done(o, name); } }, h('b', { className: 'cut', style: 'display:block' }, name), sub && h('small', { className: 'dim' }, sub));
-  const i = h('input', { type: 'text', placeholder: '192.168.1.20', className: 'grow' });
-  d = dialog(add ? 'Ajouter une sortie' : 'Changer la sortie', h('div', { className: 'sec', style: 'width:620px;max-width:100%;gap:18px' },
-    h('div', { className: 'choices' }, b('Sortie par défaut', { kind: 'device', id: 'default', name: 'Sortie par défaut de Windows' }, 'Suit le choix de Windows'), S.dev.filter(x => x.output).map(x => b(x.name, { kind: 'device', id: x.id, name: x.name }, /cable input/i.test(x.name) ? 'À choisir comme micro dans Discord : ' + x.name.replace(/input/i, 'Output') : ''))),
-    h('div', { className: 'row' }, h('span', { style: 'width:200px' }, 'Un autre PC (VBAN)'), i, h('button', { onclick: () => { if (i.value.trim()) { d.close(); done({ kind: 'vban', id: i.value.trim(), name: 'VBAN vers ' + i.value.trim(), stream: 'SamMix' }, 'Autre PC'); } } }, 'Utiliser'))), c => h('button', { onclick: c }, 'Annuler'));
-}
-hooks.addSource = pos => pickSource((source, name) => send({ c: 'addStrip', pos, source, name: source.kind === 'file' ? 'Musique' : source.kind === 'device' || source.kind === 'loopback' ? short(name) : name }), true);
-hooks.pickFor = id => strip(id) ? pickSource(v => set(['strips', id, 'source'], v)) : pickOutput(v => set(['buses', id, 'output'], v));
-hooks.addOutput = pos => pickOutput((output, name) => send({ c: 'addBus', pos, output, name: short(name) }), true);
-const short = n => n.replace(/\s*\(.*$/, '').slice(0, 24) || n.slice(0, 24);
 
 // ---- sauvegardes ----
 const when = t => { const d = new Date(t); return d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' }) + ' à ' + d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }); };
@@ -452,14 +444,13 @@ export function savesPage() {
   const name = h('input', { type: 'text', placeholder: 'Nom, par exemple « Stream »', maxLength: 60, className: 'grow', 'data-k': 'savename' });
   const save = () => { const n = name.value.trim(); if (!n) return name.focus(); const go = () => { flush(); send({ c: 'save', name: n }); }; mine.some(s => s.name.toLowerCase() === n.toLowerCase()) ? confirm('Remplacer la sauvegarde ?', `« ${n} » existe déjà. Son contenu sera remplacé par les réglages actuels.`, 'Remplacer', go) : go(); };
   name.onkeydown = e => { if (e.key === 'Enter') save(); };
-  const row = s => h('div', { className: 'item' }, h('div', { className: 'grow' }, h('b', { className: 'cut', style: 'display:block' }, s.auto ? when(s.created) : s.name), h('span', { className: 'dim' }, s.auto ? s.reason : when(s.created), `, ${s.strips} entrée${s.strips > 1 ? 's' : ''} et ${s.buses} sortie${s.buses > 1 ? 's' : ''}`)),
+  const row = s => h('div', { className: 'line' }, h('div', { className: 'grow', style: 'min-width:0' }, h('b', { className: 'cut', style: 'display:block' }, s.auto ? when(s.created) : s.name), h('span', { className: 'dim' }, s.auto ? s.reason : when(s.created), `, ${s.strips} entrée${s.strips > 1 ? 's' : ''} et ${s.buses} sortie${s.buses > 1 ? 's' : ''}`)),
     h('button', { onclick: () => send({ c: 'peek', file: s.file }) }, 'Charger'),
     h('button', { className: 'bare', 'aria-label': 'Autres actions', onclick: e => menu(e.currentTarget, [!s.auto && ['Renommer', () => ask('Renommer', 'Nouveau nom', s.name, 'Renommer', n => send({ c: 'renameSave', file: s.file, name: n }))], ['Exporter vers un fichier', () => send({ c: 'exportSave', file: s.file })], ['Supprimer', () => confirm('Supprimer cette sauvegarde ?', 'Elle ne pourra pas être récupérée.', 'Supprimer', () => send({ c: 'deleteSave', file: s.file })), 'danger']]) }, '⋯'));
-  return h('div', { className: 'page' }, h('div', { className: 'in' },
-    h('section', { className: 'sec' }, h('h2', {}, 'Sauvegarder les réglages actuels'), h('div', { className: 'row' }, name, h('button', { className: 'main', onclick: save }, 'Sauvegarder'), h('button', { onclick: () => send({ c: 'importSave' }) }, 'Importer un fichier'), h('button', { onclick: () => send({ c: 'openSaves' }) }, 'Ouvrir le dossier')), h('p', { className: 'dim' }, 'Tout est gardé : branchements, EQ, effets, sons, raccourcis. Au chargement, tu peux envoyer chaque entrée et chaque sortie vers un autre périphérique.')),
-    h('section', { className: 'sec' }, h('h2', {}, 'Mes sauvegardes'), mine.length ? h('div', { className: 'list' }, mine.map(row)) : h('p', { className: 'dim' }, 'Aucune pour l’instant. Donne un nom ci-dessus pour créer la première.')),
-    h('section', { className: 'sec' }, h('h2', {}, 'Sauvegardes automatiques'), h('p', { className: 'dim' }, 'Les 3 dernières seulement : la plus récente remplace la plus ancienne. Tes sauvegardes à toi ne sont jamais effacées.'), h('div', { className: 'list' }, auto.map(row))),
-    h('section', { className: 'sec' }, h('h2', {}, 'Tout emporter'), h('p', { className: 'dim' }, 'Un seul fichier avec tes réglages, tes sauvegardes, tes préréglages et tes sons. Pratique pour un autre PC ou avant de réinstaller Windows.'), h('div', { className: 'row' }, h('button', { onclick: () => { flush(); send({ c: 'exportAll' }); } }, 'Tout exporter'), h('button', { onclick: () => confirm('Importer un export complet ?', 'Tes réglages actuels seront remplacés. Ils sont gardés dans les sauvegardes automatiques. Tes sauvegardes manuelles restent.', 'Choisir le fichier', () => send({ c: 'importAll' })) }, 'Tout importer')))));
+  return [h('section', { className: 'group' }, h('div', { className: 'row' }, name, h('button', { className: 'main', onclick: save }, 'Sauvegarder'), h('button', { className: 'bare', 'aria-label': 'Autres actions', onclick: e => menu(e.currentTarget, [['Importer une sauvegarde', () => send({ c: 'importSave' })], ['Ouvrir le dossier', () => send({ c: 'openSaves' })]]) }, '⋯')), h('p', { className: 'dim' }, 'Branchements, effets, sons et raccourcis : tout est gardé.')),
+    mine.length ? h('div', { className: 'lines' }, mine.map(row)) : null,
+    auto.length ? h('section', { className: 'group' }, h('h3', {}, 'Automatiques, les 3 dernières'), h('div', { className: 'lines' }, auto.map(row))) : null,
+    h('section', { className: 'group' }, h('h3', {}, 'Tout emporter'), h('p', { className: 'dim' }, 'Un seul fichier avec tes réglages, tes sauvegardes, tes préréglages et tes sons. Pour un autre PC, ou avant de réinstaller Windows.'), h('div', { className: 'row' }, h('button', { onclick: () => { flush(); send({ c: 'exportAll' }); } }, 'Tout exporter'), h('button', { onclick: () => confirm('Importer un export complet ?', 'Tes réglages actuels seront remplacés. Ils sont gardés dans les sauvegardes automatiques. Tes sauvegardes manuelles restent.', 'Choisir le fichier', () => send({ c: 'importAll' })) }, 'Tout importer')))];
 }
 /** Avant de charger : chaque entrée et chaque sortie peut être redirigée. */
 hooks.peek = ({ file, cfg }) => {
@@ -502,9 +493,9 @@ const HELP = [
   ['Dans la case où tu tapes', [['−12,5', 'Va à −12,5 dB'], ['50 %', 'Moitié de l’amplitude, soit −6 dB'], ['++3 ou --3', 'Ajoute ou enlève 3 dB'], ['coupé', 'Descend tout en bas'], ['↑ ↓', 'Change d’une unité'], ['Échap', 'Laisse comme avant']]],
   ['Tranches', [['Tirer le titre', 'Déplacer'], ['Tirer entre deux tranches', 'Changer la largeur (Maj : toutes)'], ['Double-clic sur le titre', 'Réduire'], ['Clic droit sur le titre', 'Renommer, couleur, dupliquer…'], ['Ctrl + clic sur le titre', 'Lier plusieurs volumes'], ['Nom rouge qui clignote', 'L’entrée s’est arrêtée. Un clic : vu'], ['Nom jaune qui clignote', 'Le micro sature'], ['Ctrl + clic sur Muet', 'Couper tous les autres'], ['Ctrl + clic sur Solo', 'Garder ce solo seulement'], ['Clic droit sur une sortie', 'Régler le niveau de chaque envoi'], ['Clic sur le vumètre', 'Remettre à zéro le plus fort atteint']]],
   ['Clavier, sur la tranche choisie', [['← →', 'Tranche d’à côté'], ['↑ ↓', 'Volume'], ['V', 'Taper le volume'], ['0', 'Volume à 0 dB'], ['M  /  S', 'Muet, Solo (avec Maj : les autres)'], ['E  /  F  /  P', 'Égaliseur, Effets, Plein écran'], ['G  /  L', 'Lier, Verrouiller le volume'], ['R  /  D', 'Réduire la tranche, Baisser tout'], ['F2  /  Suppr', 'Renommer, Supprimer'], ['Ctrl + C  /  V  /  D', 'Copier, coller les effets, dupliquer']]],
-  ['Branchements', [['Clic molette sur une flèche', 'L’enlever'], ['Clic molette sur un bloc', 'Le couper'], ['Double-clic sur un bloc', 'Le réduire'], ['Alt + molette sur une flèche', 'Son volume'], ['Tirer le coin d’un bloc', 'Changer sa taille'], ['Double-clic dans le vide', 'Ajouter une entrée ou une sortie'], ['Ctrl + 0', 'Zoom à 100 %']]],
+  ['Branchements', [['Clic molette sur une flèche', 'L’enlever'], ['Clic molette sur un bloc', 'Le couper, ou éteindre une sortie'], ['Double-clic sur un bloc', 'Le réduire'], ['Alt + molette sur une flèche', 'Son volume'], ['Tirer le coin d’un bloc', 'Changer sa taille'], ['Double-clic dans le vide', 'Ajouter une entrée ou une sortie'], ['Ctrl + 0', 'Zoom à 100 %']]],
   ['Effets, égaliseur et sons', [['Clic droit sur un effet', 'Réduire, copier, coller, masquer'], ['Tirer entre deux effets', 'Changer leur largeur'], ['Double-clic sur le titre d’un effet', 'Le réduire'], ['Ctrl + clic sur une bande d’EQ', 'L’allumer ou la couper'], ['Espace sur un son', 'L’écouter'], ['Tirer un rond sur la forme d’un son', 'Fondu au début ou à la fin'], ['Tirer le trait du Retard', 'Changer le retard d’une sortie'], ['Alt + molette sur un son', 'Son volume'], ['Échap, page Sons', 'Tout arrêter']]],
-  ['Partout', [['Ctrl + 1 à 7', 'Changer de page'], ['Ctrl + Z  /  Y', 'Annuler, rétablir'], ['Ctrl + S', 'Sauvegarder'], ['? ou F1', 'Cette aide']]],
+  ['Partout', [['Ctrl + 1 à 5', 'Changer de page'], ['Ctrl + Z  /  Y', 'Annuler, rétablir'], ['Ctrl + S', 'Sauvegarder'], ['? ou F1', 'Cette aide']]],
 ];
 /** « Ctrl + C / V » devient des touches dessinées, « Double-clic sur un bloc » un geste puis sa cible. */
 const KEYS = /^(Ctrl|Alt|Maj|Échap|Espace|Suppr|F\d+|[A-Z0-9?]|[←→↑↓]|coupé|[−+-].*|\d+ %)$/, MOUSE = /^(Double-clic|Clic droit|Clic molette|Clic|clic|Molette|molette|Tirer)(?=$|[ ,])/;

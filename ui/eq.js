@@ -1,5 +1,5 @@
 // Égaliseur : la courbe dessinée est calculée avec les mêmes formules que le moteur.
-import { WELL, S, h, send, set, get, chan, listOf, knob, K, num, hz, note, clamp, choose, press, canvas, color, dragging, flush, toast, menu, gesture } from './core.js';
+import { WELL, S, h, send, set, get, chan, listOf, knob, K, num, hz, note, clamp, choose, press, canvas, color, dragging, flush, toast, menu, gesture, hooks } from './core.js';
 
 const FS = 48000, F0 = 20, F1 = 20000;
 export const KINDS = { bell: 'Cloche', lowShelf: 'Plateau grave', highShelf: 'Plateau aigu', lowCut: 'Coupe-bas', highCut: 'Coupe-haut', notch: 'Réjecteur', bandPass: 'Passe-bande' };
@@ -60,13 +60,15 @@ export function eqPanel(id) {
   const X = f => M.l + Math.log(f / F0) / Math.log(F1 / F0) * (W - M.l - M.r), iX = x => F0 * (F1 / F0) ** clamp((x - M.l) / (W - M.l - M.r), 0, 1);
   const Y = g => M.t + (1 - (g + range) / (2 * range)) * (H - M.t - M.b), iY = y => (1 - (y - M.t) / (H - M.t - M.b)) * 2 * range - range;
   const nodeY = b => hasGain(b.kind) ? b.gain : 0;
-  const bands = () => get(base).bands;
+  const bands = () => get(base)?.bands || []; // le canal a pu être supprimé juste avant le clic
   // Ajouter ou enlever une bande change la liste entière ; un simple réglage n'envoie que sa valeur.
   const replace = v => { set([...base, 'bands'], v); flush(); controls(); draw(); };
   const setB = (k, v) => { set([...base, 'bands', sel, k], v); draw(); };
 
+  // Éteint, il ne change rien au son : impossible à manquer.
+  const idle = h('button', { className: 'eqoff', hidden: true, onclick: () => { set([...base, 'on'], true); flush(); hooks.panel(); } }, h('b', {}, 'Égaliseur éteint'), h('span', {}, 'Cette courbe n’est pas appliquée au son. Clique, ou touche un point, pour l’allumer.')); cv.parentNode.append(idle);
   function draw() {
-    const e = get(base); if (!e) return;
+    const e = get(base); if (!e) return; idle.hidden = e.on;
     let x; [x, W, H] = canvas(cv); if (!W) return;
     x.fillStyle = WELL.c; x.fillRect(0, 0, W, H);
     x.font = '500 12px Sofia'; x.lineWidth = 1; x.textAlign = 'center';
@@ -100,9 +102,9 @@ export function eqPanel(id) {
   }
 
   function controls() {
-    const e = get(base), b = e.bands[sel], p = k => [...base, 'bands', sel, k], both = () => draw();
+    const e = get(base); if (!e) return; const b = e.bands[sel], p = k => [...base, 'bands', sel, k], both = () => draw();
     const slot = ab.get(id) || { cur: 'A', A: null, B: null }; ab.set(id, slot);
-    const flip = to => { if (slot.cur === to) return; slot[slot.cur] = structuredClone(get(base).bands); slot.cur = to; replace(structuredClone(slot[to] || get(base).bands)); };
+    const flip = to => { if (slot.cur === to) return; slot[slot.cur] = structuredClone(bands()); slot.cur = to; replace(structuredClone(slot[to] || bands())); };
     tools.replaceChildren(...[
       b ? [
         h('div', { className: 'field' }, h('span', {}, `Bande ${sel + 1}`), h('div', { className: 'row' },
@@ -121,7 +123,7 @@ export function eqPanel(id) {
         h('div', { className: 'seg', role: 'group', 'aria-label': 'Comparer deux réglages' }, ['A', 'B'].map(k => press(k, slot.cur === k, () => flip(k), { title: k === slot.cur ? 'Réglage affiché' : 'Basculer sur ' + k }))),
         press('Spectre', spec, () => { spec = !spec; controls(); draw(); }, { className: 'ear' }),
         choose([[6, '±6 dB'], [15, '±15 dB'], [24, '±24 dB']], range, v => { range = +v; draw(); }, { 'aria-label': 'Échelle' }),
-        h('button', { onclick: ev => menu(ev.currentTarget, [...Object.entries(EQ_PRESETS).map(([n, v]) => [n, () => { sel = 0; replace(makeBands(v)); }]), ['Copier cet EQ', () => { clip = structuredClone(get(base).bands); toast('EQ copié'); }], clip && ['Coller l’EQ copié', () => replace(structuredClone(clip))], ['Tout remettre à zéro', () => replace(get(base).bands.map(b => ({ ...b, gain: 0, dynamic: 0 }))), 'danger']]) }, 'Courbes toutes prêtes')),
+        h('button', { onclick: ev => menu(ev.currentTarget, [...Object.entries(EQ_PRESETS).map(([n, v]) => [n, () => { sel = 0; replace(makeBands(v)); }]), ['Copier cet EQ', () => { clip = structuredClone(bands()); toast('EQ copié'); }], clip && ['Coller l’EQ copié', () => replace(structuredClone(clip))], ['Tout remettre à zéro', () => replace(bands().map(b => ({ ...b, gain: 0, dynamic: 0 }))), 'danger']]) }, 'Courbes toutes prêtes')),
     ].flat().filter(Boolean));
   }
   let wasDyn = 0;

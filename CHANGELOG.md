@@ -1,5 +1,18 @@
 # Historique
 
+## 1.7.0
+
+- Sorties vers les télés et les enceintes du réseau, rendues dès qu'elles ne servent plus
+- Enceintes Bluetooth reconnues, avec une sortie générale pour toutes
+- Nœuds : un seul bouton pour plusieurs sorties
+- Marche / arrêt sur chaque sortie, sans perdre ses réglages
+- « Ajouter » : entrées et sorties réunies, une couleur par catégorie
+- « Éditer » un son : vitesse, hauteur, écho, réverb, à l'envers, et 18 effets tout prêts
+- Menu réduit à 5 pages
+- Affichage fluide même quand Sam Mix est derrière une autre appli
+- Toucher au réglage d'un effet éteint l'allume, égaliseur compris
+- Un égaliseur éteint est signalé en grand dans sa page
+
 ## 1.6.0
 
 - Réglage automatique du micro, avec comparaison avant et après

@@ -7,12 +7,20 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub fn devices() -> Vec<DeviceInfo> {
-    let d = |id: &str, name: &str, output, default| DeviceInfo { id: id.into(), name: name.into(), output, default };
-    vec![
+    let d = |id: &str, name: &str, output, default| DeviceInfo { id: id.into(), name: name.into(), output, default, kind: if output { sort_output(name, if id.starts_with("bt") { "BTHENUM" } else { "" }, 0).into() } else { String::new() } };
+    let mut v = vec![
         d("o1", "Casque (HyperX Cloud II)", true, true), d("o2", "Haut-parleurs (Realtek High Definition Audio)", true, false),
         d("o3", "CABLE Input (VB-Audio Virtual Cable)", true, false), d("o4", "Hi-Fi Cable Input (VB-Audio Hi-Fi Cable)", true, false),
         d("i1", "Microphone (Blue Yeti)", false, true), d("i2", "CABLE Output (VB-Audio Virtual Cable)", false, false), d("i3", "Hi-Fi Cable Output (VB-Audio Hi-Fi Cable)", false, false),
-    ]
+    ];
+    // Essais : SAM_MIX_BT pointe vers un fichier texte, une enceinte Bluetooth connectée par ligne.
+    if let Ok(p) = std::env::var("SAM_MIX_BT") { for (i, l) in std::fs::read_to_string(p).unwrap_or_default().lines().filter(|l| !l.is_empty()).enumerate() { v.push(d(&format!("bt{i}"), l, true, false)); } }
+    v
+}
+pub fn paired() -> Vec<DeviceInfo> { if std::env::var_os("SAM_MIX_BT").is_none() { return vec![]; } vec![DeviceInfo { id: "btx".into(), name: "Écouteurs (Galaxy Buds)".into(), output: true, default: false, kind: "bluetooth".into() }] }
+pub fn bt_link(_: &str, _: bool) -> Result<(), String> { Ok(()) }
+pub fn run_out_group(slot: &Slot, rules: &std::sync::Mutex<Arc<crate::apps::Rules>>, _: &str, t: Timing, stop: &AtomicBool) -> Run {
+    fan_out(slot, stop, || { let r = rules.lock().unwrap_or_else(|e| e.into_inner()).clone(); devices().into_iter().filter(|d| d.kind == "bluetooth" && !r.outs.contains(&d.id)).map(|d| (d.id, d.name)).collect() }, |q, id, name, end| run_output(q, id, name, t, end))
 }
 pub fn apps() -> Vec<AppInfo> { ["Discord", "Spotify", "chrome", "cod"].iter().map(|n| AppInfo { exe: format!("{n}.exe"), name: n.to_string(), kind: crate::apps::guess(&format!("{n}.exe"), "").into() }).collect() }
 pub fn run_group(slot: &Slot, rules: &std::sync::Mutex<Arc<crate::apps::Rules>>, kind: &str, t: Timing, stop: &AtomicBool) -> Run {
@@ -57,7 +65,7 @@ pub fn run_input(slot: &Slot, spec: &InSpec, t: Timing, stop: &AtomicBool) -> Ru
     Ok(())
 }
 pub fn run_output(slot: &Slot, _: &str, _: &str, t: Timing, stop: &AtomicBool) -> Run {
-    slot.set(State::Running, "");
+    slot.set(State::Running, ""); slot.flowing.store(true, Relaxed);
     let mut p = Puller::new(slot, 48000.0, t.margin);
     let mut b = [0.0f32; 960];
     let t0 = Instant::now(); let mut n = 0u64;

@@ -71,9 +71,51 @@ pub fn devices() -> Vec<DeviceInfo> {
     let mut v = vec![];
     for (flow, output) in [(eRender, true), (eCapture, false)] {
         let def = unsafe { en.GetDefaultAudioEndpoint(flow, eConsole).map(|d| dev_id(&d)).unwrap_or_default() };
-        for d in list(&en, flow) { let id = dev_id(&d); v.push(DeviceInfo { default: id == def, name: dev_name(&d), id, output }); }
+        for d in list(&en, flow) { let id = dev_id(&d); let name = dev_name(&d); let kind = if output { let (b, f) = traits(&d); sort_output(&name, &b, f).to_string() } else { String::new() }; v.push(DeviceInfo { default: id == def, name, id, output, kind }); }
     }
     v
+}
+/// Façon dont l'appareil est branché (BTHENUM, USB, HDAUDIO…) et forme annoncée.
+fn traits(d: &IMMDevice) -> (String, u32) {
+    let key = |g: u128, pid: u32| windows::Win32::Foundation::PROPERTYKEY { fmtid: windows::core::GUID::from_u128(g), pid };
+    unsafe {
+        let Ok(s) = d.OpenPropertyStore(STGM_READ) else { return Default::default() };
+        let bus = s.GetValue(&key(0xa45c254e_df1c_4efd_8020_67d146a850e0, 24)).and_then(|v| PropVariantToStringAlloc(&v)).map(|p| take(p)).unwrap_or_default();
+        let form = s.GetValue(&key(0x1da5d803_d492_4edd_8c23_e0c0ffee7f0e, 0)).and_then(|v| PropVariantToUInt32(&v)).unwrap_or(10);
+        (bus, form)
+    }
+}
+/// Enceintes et casques Bluetooth déjà jumelés avec ce PC, mais pas connectés.
+pub fn paired() -> Vec<DeviceInfo> {
+    let _c = Com::new();
+    let Ok(en) = enumerator() else { return vec![] };
+    unsafe {
+        let Ok(c) = en.EnumAudioEndpoints(eRender, DEVICE_STATE_UNPLUGGED) else { return vec![] };
+        (0..c.GetCount().unwrap_or(0)).filter_map(|i| c.Item(i).ok()).filter(|d| traits(d).0.to_uppercase().starts_with("BTH")).map(|d| DeviceInfo { id: dev_id(&d), name: dev_name(&d), output: true, default: false, kind: "bluetooth".into() }).collect()
+    }
+}
+/// Demande à Windows de connecter ou de libérer une enceinte jumelée. Comme un clic dans les réglages Bluetooth.
+pub fn bt_link(id: &str, on: bool) -> Result<(), String> {
+    use windows::Win32::Media::KernelStreaming::{IKsControl, KSIDENTIFIER, KSIDENTIFIER_0, KSIDENTIFIER_0_0};
+    let _c = Com::new();
+    unsafe {
+        (|| -> windows::core::Result<()> {
+            let en = enumerator()?; let w = wide(id); let dev = en.GetDevice(PCWSTR(w.as_ptr()))?;
+            let topo: IDeviceTopology = dev.Activate(CLSCTX_ALL, None)?;
+            let far = topo.GetConnector(0)?.GetDeviceIdConnectedTo()?; let far = take(far); let w = wide(&far);
+            let ks: IKsControl = en.GetDevice(PCWSTR(w.as_ptr()))?.Activate(CLSCTX_ALL, None)?;
+            // KSPROPSETID_BtAudio : 0 = se connecter une fois, 1 = se déconnecter une fois. 1 = lecture d'une propriété.
+            let k = KSIDENTIFIER { Anonymous: KSIDENTIFIER_0 { Anonymous: KSIDENTIFIER_0_0 { Set: windows::core::GUID::from_u128(0x7fa06c40_b8f6_4c7e_8556_e8c33a12e54d), Id: if on { 0 } else { 1 }, Flags: 1 } } };
+            let mut n = 0u32; ks.KsProperty(&k, std::mem::size_of::<KSIDENTIFIER>() as u32, std::ptr::null_mut(), 0, &mut n)
+        })().map_err(|e| format!("Windows n'a pas pu {} cette enceinte : {}", if on { "connecter" } else { "libérer" }, e.message()))
+    }
+}
+pub fn run_out_group(slot: &Slot, rules: &Mutex<Arc<crate::apps::Rules>>, _: &str, t: Timing, stop: &AtomicBool) -> Run {
+    fan_out(slot, stop, || {
+        let _c = Com::new(); let r = rules.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let Ok(en) = enumerator() else { return vec![] };
+        list(&en, eRender).iter().filter(|d| traits(d).0.to_uppercase().starts_with("BTH")).map(|d| (dev_id(d), dev_name(d))).filter(|d| !r.outs.contains(&d.0)).collect()
+    }, |q, id, name, end| run_output(q, id, name, t, end))
 }
 /// Par identifiant, sinon par nom : un appareil USB rebranché sur un autre port change d'identifiant.
 fn find(en: &IMMDeviceEnumerator, flow: EDataFlow, id: &str, name: &str) -> Result<IMMDevice, Fail> {
@@ -209,7 +251,9 @@ pub fn run_input(slot: &Slot, spec: &InSpec, t: Timing, stop: &AtomicBool) -> Ru
 pub fn run_output(slot: &Slot, id: &str, name: &str, t: Timing, stop: &AtomicBool) -> Run {
     let _c = Com::new();
     let en = enumerator().map_err(explain)?;
-    let dev = find(&en, eRender, id, name)?;
+    // Enceinte Bluetooth jumelée mais éteinte ou ailleurs : une seule demande à l'allumage de la sortie, pour ne pas la voler au téléphone en boucle.
+    let knock = slot.knock.swap(false, Relaxed);
+    let dev = match find(&en, eRender, id, name) { Ok(d) => d, Err(e) => { if let Some(p) = paired().into_iter().find(|p| p.id == id || p.name == name) { if knock { slot.set(State::Waiting, "Connexion Bluetooth…"); let _ = bt_link(&p.id, true); } return fail(State::Missing, "Enceinte Bluetooth non connectée. Allume-la : le son partira tout seul."); } return Err(e); } };
     let cur = dev_id(&dev);
     let s = open(&dev, 0, t.low).map_err(explain)?;
     unsafe {

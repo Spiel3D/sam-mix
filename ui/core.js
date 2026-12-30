@@ -1,5 +1,5 @@
 // Outils communs : état, liaison avec le moteur, éléments d'interface.
-export const S = { hist: {}, alarm: {}, cfg: null, dev: [], apps: [], voices: [], types: [], saves: [], blocked: new Set(), rec: null, undo: false, redo: false, max: [16, 8, 16], view: 'mix', sel: null, tab: 'eq', focus: null, m: { s: {}, b: {}, pl: [], pp: [] }, st: { dev: {}, play: {} }, fft: null, drag: 0, later: false };
+export const S = { hist: {}, alarm: {}, cfg: null, dev: [], apps: [], voices: [], types: [], saves: [], blocked: new Set(), asleep: {}, rec: null, undo: false, redo: false, max: [16, 8, 16], view: 'mix', sel: null, tab: 'eq', focus: null, m: { s: {}, b: {}, pl: [], pp: [] }, st: { dev: {}, play: {} }, fft: null, drag: 0, later: false };
 export const PALETTE = Array.from({ length: 12 }, (_, i) => i);
 export const COLORS = ['#f07f5a', '#ebb84a', '#b9c45a', '#7fc28a', '#5bb8b0', '#6fa8dc', '#a596e6', '#de86b6', '#e8705f', '#d9a27a', '#8fb7c9', '#c9cdd6'];
 // Fond, panneau, relief, bord, creux.
@@ -11,11 +11,11 @@ export function applyLook() {
   fitSize();
   const l = S.cfg.settings.look, r = document.documentElement.style, t = THEMES[l.theme] || THEMES.ardoise;
   ['desk', 'panel', 'raise', 'edge', 'well'].forEach((k, i) => r.setProperty('--' + k, t[i + 1])); WELL.c = t[5];
-  PALETTE.forEach(i => r.setProperty('--c' + i, l.palette[i] || COLORS[i])); r.setProperty('--sw', l.stripWidth + 'px');
+  PALETTE.forEach(i => r.setProperty('--c' + i, l.palette[i] || COLORS[i])); r.setProperty('--sw', l.stripWidth + 'px'); r.setProperty('--z', S.cfg.settings.scale / 100);
   document.body.className = l.hide.map(k => 'no-' + k).join(' ');
 }
 export const WELL = { c: '#15181d' };
-export const hooks = { render() {}, wave() {}, peek() {}, added() {}, trial() {} };
+export const hooks = { render() {}, wave() {}, peek() {}, added() {}, trial() {}, net() {}, state() {} };
 export const ICON = {
   arrow: '<svg viewBox="0 0 22 10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M1 5h18M15 1l5 4-5 4"/></svg>',
   tip: '<svg viewBox="0 0 12 12" fill="none" stroke="#1b1e23" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6h8M6.5 2.5L10 6l-3.5 3.5"/></svg>',
@@ -38,6 +38,27 @@ export function h(tag, props, ...kids) {
 export const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 export const strip = id => S.cfg.strips.find(s => s.id === id);
 export const bus = id => S.cfg.buses.find(b => b.id === id);
+/** Nœud : une sortie qui renvoie vers d'autres sorties. */
+export const node = id => { const b = bus(id); return b?.output.kind === 'node' ? b : null; };
+/** Ce d'où part une flèche : une entrée ou un nœud. */
+export const from = id => strip(id) || node(id);
+export const origins = () => [...S.cfg.strips, ...S.cfg.buses.filter(b => b.output.kind === 'node')];
+/** Ce qu'on lit sous le nom d'une sortie. */
+export function say(b) {
+  const o = b.output, st = S.st.dev[b.id];
+  if (!b.on) return 'Éteinte';
+  if (o.kind === 'node') { const l = Object.entries(b.sends).filter(([k, v]) => v.on && !v.mute && bus(k)), off = l.filter(([k]) => !bus(k).on).length; return l.length ? `${l.length} sortie${l.length > 1 ? 's' : ''}${off ? `, ${off} éteinte${off > 1 ? 's' : ''}` : ''}` : 'Tire une flèche vers une sortie'; }
+  if (S.asleep[b.id]) return 'En veille, clique sur le bouton pour rallumer';
+  if (o.kind === 'group' && st?.[1]) return st[1];
+  if (o.kind === 'net' && st) return st[0] === 2 ? st[1] || 'Connexion…' : st[0] === 0 ? 'Libre : rien ne s’y dirige' : o.name;
+  return o.kind === 'none' ? 'Rien de branché' : o.name || o.id;
+}
+const PW = '<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 1.800v6M4.300 4.200a5.300 5.300 0 1 0 7.400 0"/></svg>';
+/** Bouton marche / arrêt d'une sortie ou d'un nœud. Éteinte, elle garde tous ses réglages et ses flèches. */
+export function power(b, text) {
+  const z = S.asleep[b.id], on = b.on && !z, isNode = b.output.kind === 'node';
+  return h('button', { className: 'pw' + (z ? ' zz' : ''), 'aria-pressed': String(on), 'aria-label': `${on ? 'Éteindre' : 'Allumer'} ${b.name}`, title: z ? z : on ? (isNode ? 'Éteindre : plus rien ne part vers ses sorties' : 'Éteindre. Les réglages et les flèches restent.') : 'Allumer', onclick: e => { e.stopPropagation(); send({ c: 'power', id: b.id, on: !on }); } }, h('span', { html: PW }), text && h('span', {}, z ? 'En veille' : on ? (isNode ? 'Allumé' : 'Allumée') : isNode ? 'Éteint' : 'Éteinte'));
+}
 export const chan = id => strip(id) || bus(id);
 export const voice = id => S.cfg.voices.find(v => v.id === id) || S.voices.find(v => v.id === id);
 export const listOf = id => strip(id) ? 'strips' : 'buses';
@@ -49,9 +70,21 @@ export function send(m) { if (queue.size && m.c !== 'set') flush(); if (ws?.read
 function walk(path) { let v = S.cfg; for (const p of path) { if (v == null) return; v = Array.isArray(v) && typeof p === 'string' ? v.find(e => e.id === p) : v[p]; } return v; }
 export const get = walk;
 export function put(path, v) { const o = walk(path.slice(0, -1)); if (o) o[path.at(-1)] = v; }
+/** Toucher au réglage d'un effet éteint l'allume, pour ce canal seulement. Seul son interrupteur l'éteint. */
+function wake([list, id, fx, k, i, j]) {
+  if (!['strips', 'buses'].includes(list) || k == null || k === 'on') return;
+  const c = chan(id), e = c?.[fx]; if (!e || typeof e !== 'object' || typeof e.on !== 'boolean') return;
+  const band = k === 'bands' && j && j !== 'on' && e.bands[i]; if (band && !band.on) set([list, id, 'eq', 'bands', i, 'on'], true);
+  if (e.on) return;
+  // L'anti-écho ne sert qu'une entrée à la fois.
+  if (fx === 'aec') for (const o of S.cfg.strips) if (o.id !== id && o.aec.on) set(['strips', o.id, 'aec', 'on'], false);
+  set([list, id, fx, 'on'], true);
+  if (id === S.sel) { const m = document.querySelector(`#sel [data-fx="${fx}"]`); m?.classList.add('on'); m?.querySelector('.tg')?.setAttribute('aria-checked', 'true'); }
+  S.drag ? S.later = true : setTimeout(refresh);
+}
 /** Change un réglage tout de suite à l'écran ; l'envoi est regroupé, une fois par image au plus. */
 export function set(path, v) {
-  put(path, v);
+  wake(path); put(path, v);
   queue.set(JSON.stringify(path), v);
   raf ||= requestAnimationFrame(flush);
 }
@@ -67,20 +100,21 @@ export function connect() {
     if (m.t === 'm') { S.m = m; for (const l of [m.s, m.b]) for (const id in l) { const q = S.hist[id] ||= []; if (q.push(l[id]) > 300) q.shift(); } if (m.fft) S.fft = m.fft; watch(); hooks.trial(m); hooks.meters?.(); }
     else if (m.t === 'st') { S.st = m; hooks.status?.(); }
     else if (m.t === 'state') {
-      Object.assign(S, { cfg: m.cfg, dev: m.devices, apps: m.apps, voices: m.voices, types: m.types, boot: m.boot, saves: m.saves, rec: m.rec, dim: m.dim, missing: m.missing, undo: m.undo, redo: m.redo, version: m.version, recFolder: m.recFolder, max: m.max, blocked: new Set(m.blocked.map(b => b.join('>'))) });
+      Object.assign(S, { cfg: m.cfg, dev: m.devices, apps: m.apps, voices: m.voices, types: m.types, boot: m.boot, saves: m.saves, rec: m.rec, dim: m.dim, missing: m.missing, asleep: m.asleep || {}, undo: m.undo, redo: m.redo, version: m.version, recFolder: m.recFolder, max: m.max, blocked: new Set(m.blocked.map(b => b.join('>'))) });
       if (!S.sel || !chan(S.sel)) { S.sel = m.cfg.strips[0]?.id ?? m.cfg.buses[0]?.id; send({ c: 'tap', id: S.sel }); }
-      refresh();
+      hooks.state(); refresh();
     }
     else if (m.t === 'patch') { put(m.p, m.v); if (m.undo) S.undo = true; refresh(); }
     else if (m.t === 'toast') toast(m.text, m.kind);
     else if (m.t === 'wave') hooks.wave(m);
     else if (m.t === 'new') hooks.added(m.ids);
     else if (m.t === 'peek') hooks.peek(m);
+    else if (m.t === 'net') hooks.net(m);
   };
 }
 // L'affichage quitte la mémoire quand la fenêtre est fermée : au retour, on retrouve la même page.
 const KEEP = ['view', 'sel', 'tab'];
-try { const l = JSON.parse(localStorage.getItem('last') || '{}'); for (const k of KEEP) if (l[k]) S[k] = l[k]; } catch { }
+try { const l = JSON.parse(localStorage.getItem('last') || '{}'); for (const k of KEEP) if (l[k]) S[k] = l[k]; if (['saves', 'keys'].includes(S.view)) S.view = 'settings'; } catch { }
 document.addEventListener('visibilitychange', () => { send({ c: 'visible', v: !document.hidden }); try { localStorage.setItem('last', JSON.stringify(Object.fromEntries(KEEP.map(k => [k, S[k]])))); } catch { } });
 /** Redessine, sauf pendant un geste : le changement est alors appliqué quand la souris est relâchée. */
 export function refresh() { if (S.drag) { S.later = true; return; } hooks.render(); }

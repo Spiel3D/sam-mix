@@ -25,7 +25,7 @@ pub struct StripP {
     pub duck_key: bool, pub duck: f32,
 }
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
-pub struct BusP { pub active: bool, pub eq: EqP, pub comp: CompP, pub width: f32, pub pan: f32, pub lim: LimP, pub gain: f32, pub mute: bool, pub chan: Chan, pub delay: usize, pub listen: bool }
+pub struct BusP { pub active: bool, pub eq: EqP, pub comp: CompP, pub width: f32, pub pan: f32, pub lim: LimP, pub gain: f32, pub mute: bool, pub chan: Chan, pub delay: usize, pub listen: bool, /** Nœud : ne va vers aucun appareil, seulement vers d'autres sorties. */ pub node: bool, pub sends: [f32; MAX_BUSES], pub pans: [f32; MAX_BUSES] }
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct DuckP { pub threshold: f32, pub attack: f32, pub hold: f32, pub release: f32 }
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -38,7 +38,7 @@ impl Default for Strip {
         Strip { l: [0.0; BLOCK], r: [0.0; BLOCK], last: [0.0; 2], trim: 1.0, den: Denoise::default(), gate: Gate::default(), eq: Eq::default(), deess: Deess::default(), comp: Comp::default(), gen: Gen::default(), howl: Howl::default(), voice: VoiceFx::default(), pitch: Pitch::default(), level: Level::default(), echo: Echo::default(), verb: Verb::default(), quiet: 0, g: [[0.0; 2]; MAX_BUSES] }
     }
 }
-struct Bus { l: Buf, r: Buf, eq: Eq, comp: Comp, lufs: Lufs, lim: Limiter, quiet: u32, g: f32, dl: Vec<f32>, dp: usize, tone: u32, ph: f32 }
+struct Bus { l: Buf, r: Buf, eq: Eq, comp: Comp, lufs: Lufs, lim: Limiter, quiet: u32, g: f32, dl: Vec<f32>, dp: usize, tone: u32, ph: f32, sg: [[f32; 2]; MAX_BUSES] }
 
 pub struct Engine { aec: Box<Aec>, aec_who: (usize, usize), far: [[Buf; 2]; MAX_BUSES], tick: u32, sh: Arc<Shared>, p: Box<EngineP>, strips: Vec<Strip>, buses: Vec<Bus>, duck_env: f32, duck_hold: f32, duck: f32 }
 
@@ -53,12 +53,27 @@ fn chan(c: Chan, l: &mut Buf, r: &mut Buf) {
     }
 }
 
+/// Ajoute un son à une sortie, avec un volume qui glisse jusqu'à sa nouvelle valeur.
+fn mix_in(cur: &mut [f32; 2], to: [f32; 2], l: &Buf, r: &Buf, dl: &mut Buf, dr: &mut Buf) {
+    if cur[0] + cur[1] + to[0] + to[1] < 1e-7 { *cur = [0.0; 2]; return; }
+    for (c, (src, dst)) in [(l, dl), (r, dr)].into_iter().enumerate() {
+        let mut end = cur[c] + (to[c] - cur[c]) * 0.4;
+        if (to[c] - end).abs() < 1e-5 { end = to[c]; }
+        let dv = (end - cur[c]) / BLOCK as f32;
+        let mut v = cur[c];
+        for k in 0..BLOCK { v += dv; dst[k] += src[k] * v; }
+        cur[c] = end;
+    }
+}
+/// Une sortie générale joue sur plusieurs appareils : chacun a sa file.
+fn send_out(o: &crate::shared::Slot, io: &[f32]) { o.ring.push(io); for q in &o.subs { if q.flowing.load(Relaxed) { q.ring.push(io); } } }
+
 impl Engine {
     pub fn new(sh: Arc<Shared>) -> Self {
         Engine {
             aec: Box::default(), aec_who: (usize::MAX, 0), far: [[[0.0; BLOCK]; 2]; MAX_BUSES], tick: 0, sh, p: Box::default(),
             strips: (0..MAX_STRIPS).map(|_| Strip::default()).collect(),
-            buses: (0..MAX_BUSES).map(|_| Bus { l: [0.0; BLOCK], r: [0.0; BLOCK], eq: Eq::default(), comp: Comp::default(), lufs: Lufs::default(), lim: Limiter::default(), quiet: 0, g: 0.0, dl: vec![0.0; MAX_DELAY * 2], dp: 0, tone: 0, ph: 0.0 }).collect(),
+            buses: (0..MAX_BUSES).map(|_| Bus { l: [0.0; BLOCK], r: [0.0; BLOCK], eq: Eq::default(), comp: Comp::default(), lufs: Lufs::default(), lim: Limiter::default(), quiet: 0, g: 0.0, dl: vec![0.0; MAX_DELAY * 2], dp: 0, tone: 0, ph: 0.0, sg: [[0.0; 2]; MAX_BUSES] }).collect(),
             duck_env: 0.0, duck_hold: 0.0, duck: 0.0,
         }
     }
@@ -180,24 +195,26 @@ impl Engine {
                 let g = if on { base * if trial { 1.0 } else { sp.sends[j] } } else { 0.0 };
                 let q = sp.pans[j];
                 let to = [g * pl * (1.0 - q).min(1.0), g * pr * (1.0 + q).min(1.0)];
-                let cur = &mut s.g[j];
-                if cur[0] + cur[1] + to[0] + to[1] < 1e-7 { *cur = [0.0; 2]; continue; }
-                for (c, (src, dst)) in [(&s.l, &mut b.l), (&s.r, &mut b.r)].into_iter().enumerate() {
-                    let mut end = cur[c] + (to[c] - cur[c]) * 0.4;
-                    if (to[c] - end).abs() < 1e-5 { end = to[c]; }
-                    let dv = (end - cur[c]) / BLOCK as f32;
-                    let mut v = cur[c];
-                    for k in 0..BLOCK { v += dv; dst[k] += src[k] * v; }
-                    cur[c] = end;
-                }
+                mix_in(&mut s.g[j], to, &s.l, &s.r, &mut b.l, &mut b.r);
             }
         }
 
         let ticking = sh.ticks.load(Relaxed); if ticking { *tick = (*tick + 1) % 240; } else { *tick = 239; }
         let rec = sh.rec_bus.load(Relaxed);
+        // Les nœuds d'abord : ce qu'ils envoient doit arriver aux sorties dans le même bloc.
+        for pass in [true, false] {
+        if !pass {
+            for n in 0..MAX_BUSES {
+                let np = &p.buses[n]; if !np.active || !np.node { continue; }
+                let (l, r) = (buses[n].l, buses[n].r); let mut sg = buses[n].sg;
+                for (j, b) in buses.iter_mut().enumerate().filter(|(j, _)| p.buses[*j].active && !p.buses[*j].node) { let (g, q) = (np.sends[j], np.pans[j]); mix_in(&mut sg[j], [g * (1.0 - q).min(1.0), g * (1.0 + q).min(1.0)], &l, &r, &mut b.l, &mut b.r); }
+                buses[n].sg = sg;
+            }
+        }
         for (j, b) in buses.iter_mut().enumerate() {
             let bp = &p.buses[j];
-            if !bp.active { b.g = 0.0; continue; }
+            if !bp.active { b.g = 0.0; b.sg = [[0.0; 2]; MAX_BUSES]; continue; }
+            if bp.node != pass { continue; }
             let m = &sh.bus_m[j];
             if b.tone == 0 && !(ticking && bp.listen) && sh.tone[j].load(Relaxed) == 0 && peak(&b.l) + peak(&b.r) == 0.0 { b.quiet = b.quiet.saturating_add(1); } else { b.quiet = 0; }
             if b.quiet > IDLE {
@@ -206,7 +223,7 @@ impl Engine {
                 let z = [0.0f32; BLOCK * 2]; far[j] = [[0.0; BLOCK]; 2];
                 if rec == j as i32 { sh.rec.push(&z); }
                 if tap == 100 + j as i32 { sh.taps[0].write(&b.l, &b.r); sh.taps[1].write(&b.l, &b.r); }
-                sh.outputs[j].ring.push(&z);
+                if !bp.node { send_out(&sh.outputs[j], &z); }
                 continue;
             }
             chan(bp.chan, &mut b.l, &mut b.r);
@@ -246,6 +263,7 @@ impl Engine {
             for k in 0..BLOCK { io[k * 2] = b.l[k]; io[k * 2 + 1] = b.r[k]; }
             // L'enregistrement est pris avant le retard d'alignement.
             if rec == j as i32 && sh.rec.push(&io) < BLOCK { sh.rec_lost.fetch_add(1, Relaxed); }
+            if bp.node { continue; }
             for f in io.chunks_exact_mut(2) {
                 let w = b.dp * 2;
                 b.dl[w] = f[0]; b.dl[w + 1] = f[1];
@@ -254,7 +272,8 @@ impl Engine {
                 b.dp = (b.dp + 1) % MAX_DELAY;
             }
             if who.0 < MAX_STRIPS && who.1 == j { for k in 0..BLOCK { far[j][0][k] = io[k * 2]; far[j][1][k] = io[k * 2 + 1]; } }
-            sh.outputs[j].ring.push(&io);
+            send_out(&sh.outputs[j], &io);
+        }
         }
         for (k, c) in caps.iter().enumerate() { if c.0 | c.1 != 0 { sh.caps[k].ring.push(&took[k]); } }
     }
@@ -279,9 +298,18 @@ mod tests {
         for b in &mut p.buses { b.gain = 1.0; b.width = 1.0; }
         (sh, e, p)
     }
+    fn to(v: &[f32]) -> [f32; MAX_BUSES] { let mut a = [0.0; MAX_BUSES]; a[..v.len()].copy_from_slice(v); a }
+    /// Entrée -> nœud -> deux sorties. Nœud éteint : plus rien, sans toucher à l'envoi direct.
+    #[test]
+    fn node_feeds_its_outputs() {
+        let (sh, mut e, mut p) = setup(); p.strips[0].active = true; p.strips[0].sends = to(&[0.0, 0.0, 0.0, 1.0]); p.strips[1].active = true; p.strips[1].sends = to(&[1.0]);
+        for b in [0, 1, 3] { p.buses[b].active = true; } p.buses[3].node = true; p.buses[3].sends = to(&[0.5, 1.0]);
+        let o = run(&sh, &mut e, &p, &[0.4, 0.1], 80); near(o[0][0], 0.3); near(o[1][0], 0.4); near(o[3][0], 0.0);
+        p.buses[3].mute = true; let o = run(&sh, &mut e, &p, &[0.4, 0.1], 80); near(o[0][0], 0.1); near(o[1][0], 0.0);
+    }
     #[test]
     fn trial_loops_only_in_listen_outputs() {
-        use crate::shared::Trial; let (sh, mut e, mut p) = setup(); let s = &mut p.strips[0]; s.active = true; s.sends = [0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+        use crate::shared::Trial; let (sh, mut e, mut p) = setup(); let s = &mut p.strips[0]; s.active = true; s.sends[1] = 1.0;
         p.buses[0].active = true; p.buses[0].listen = true; p.buses[1].active = true;
         sh.trial.start(0, 100); run(&sh, &mut e, &p, &[0.5], 60); assert_eq!(sh.trial.state.load(Relaxed), Trial::READY);
         assert!(sh.trial.play()); let o = run(&sh, &mut e, &p, &[0.0], 22); assert!((o[0][0] - 0.5).abs() < 0.02, "tu t'entends : {}", o[0][0]); assert!(o[1][0].abs() < 1e-3, "les autres non : {}", o[1][0]);
@@ -320,9 +348,9 @@ mod tests {
     fn free_routing_matrix_with_send_levels() {
         let (sh, mut e, mut p) = setup();
         for i in 0..3 { p.strips[i].active = true; p.buses[i].active = true; }
-        p.strips[0].sends = [1.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0];
-        p.strips[1].sends = [0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
-        p.strips[2].sends = [0.25, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+        p.strips[0].sends = to(&[1.0, 0.0, 0.5]);
+        p.strips[1].sends = to(&[0.0, 1.0]);
+        p.strips[2].sends = to(&[0.25, 1.0]);
         p.strips[1].pans[1] = -1.0;
         let o = run(&sh, &mut e, &p, &[0.1, 0.2, 0.4], 60);
         near(o[1][1], 0.4); // la flèche tout à gauche ne laisse rien à droite
@@ -331,7 +359,7 @@ mod tests {
     #[test]
     fn mute_pan_and_solo_only_on_listen_bus() {
         let (sh, mut e, mut p) = setup();
-        for i in 0..2 { p.strips[i].active = true; p.buses[i].active = true; p.strips[i].sends = [1.0; 8]; }
+        for i in 0..2 { p.strips[i].active = true; p.buses[i].active = true; p.strips[i].sends = [1.0; MAX_BUSES]; }
         p.buses[0].listen = true;
         p.strips[1].solo = true; p.strips[1].pan = 1.0;
         let o = run(&sh, &mut e, &p, &[0.1, 0.2], 60);
@@ -419,7 +447,7 @@ mod tests {
     #[test]
     fn full_load_is_far_below_real_time() {
         let (sh, mut e, mut p) = setup();
-        for s in &mut p.strips { s.active = true; s.denoise = true; s.denoise_amt = 1.0; s.sends = [1.0; 8]; s.gate.on = true; s.howl = HowlP { on: true, sense: 0.5 }; s.pitch = 3.0; s.level.on = true; s.sat = 0.3; s.echo = EchoP { on: true, time: 300.0, feedback: 0.4, tone: 5000.0, mix: 0.3, ping: false }; s.verb = VerbP { on: true, size: 0.6, damp: 0.4, pre: 10.0, mix: 0.3 }; s.comp.on = true; s.comp.ratio = 3.0; s.deess = DeessP { on: true, freq: 6000.0, threshold: -30.0, range: -10.0 }; s.eq.on = true; for b in &mut s.eq.bands { b.on = true; b.gain = 2.0; } }
+        for s in &mut p.strips { s.active = true; s.denoise = true; s.denoise_amt = 1.0; s.sends = [1.0; MAX_BUSES]; s.gate.on = true; s.howl = HowlP { on: true, sense: 0.5 }; s.pitch = 3.0; s.level.on = true; s.sat = 0.3; s.echo = EchoP { on: true, time: 300.0, feedback: 0.4, tone: 5000.0, mix: 0.3, ping: false }; s.verb = VerbP { on: true, size: 0.6, damp: 0.4, pre: 10.0, mix: 0.3 }; s.comp.on = true; s.comp.ratio = 3.0; s.deess = DeessP { on: true, freq: 6000.0, threshold: -30.0, range: -10.0 }; s.eq.on = true; for b in &mut s.eq.bands { b.on = true; b.gain = 2.0; } }
         for b in &mut p.buses { b.active = true; b.eq = p.strips[0].eq; b.lim = LimP { on: true, ceiling: -1.0, release: 80.0 }; }
         let t = std::time::Instant::now();
         run(&sh, &mut e, &p, &[0.01; 16], 800);
@@ -434,7 +462,7 @@ mod perf {
     #[test]
     fn everyday_load() {
         let sh = Arc::new(Shared::new()); let mut e = Engine::new(sh.clone()); let mut p = EngineP::default();
-        for s in &mut p.strips[..5] { s.active = true; s.trim = 1.0; s.gain = 1.0; s.width = 1.0; s.sends = [1.0; 8]; s.eq.on = true; for b in &mut s.eq.bands[..4] { b.on = true; b.gain = 3.0; } }
+        for s in &mut p.strips[..5] { s.active = true; s.trim = 1.0; s.gain = 1.0; s.width = 1.0; s.sends = [1.0; MAX_BUSES]; s.eq.on = true; for b in &mut s.eq.bands[..4] { b.on = true; b.gain = 3.0; } }
         p.strips[0].denoise = true; p.strips[0].denoise_amt = 1.0; p.strips[0].gate.on = true; p.strips[0].gate.range = -40.0; p.strips[0].comp.on = true; p.strips[0].comp.ratio = 3.0;
         for b in &mut p.buses[..3] { b.active = true; b.gain = 1.0; b.width = 1.0; b.lim = LimP { on: true, ceiling: -1.0, release: 80.0 }; }
         sh.send_params(&p);
@@ -447,7 +475,7 @@ mod perf {
 #[test]
 fn silence_costs_nothing_and_wakes_up() {
     let sh = Arc::new(Shared::new()); let mut e = Engine::new(sh.clone()); let mut p = EngineP::default();
-    for s in &mut p.strips { s.active = true; s.trim = 1.0; s.gain = 1.0; s.width = 1.0; s.sends = [1.0; 8]; s.eq.on = true; s.eq.bands[0].on = true; }
+    for s in &mut p.strips { s.active = true; s.trim = 1.0; s.gain = 1.0; s.width = 1.0; s.sends = [1.0; MAX_BUSES]; s.eq.on = true; s.eq.bands[0].on = true; }
     for b in &mut p.buses { b.active = true; b.gain = 1.0; b.width = 1.0; b.lim = LimP { on: true, ceiling: -1.0, release: 80.0 }; }
     sh.send_params(&p);
     let mut go = |v: f32, n: usize| { let t = std::time::Instant::now(); let mut last = 0.0; for _ in 0..n { for i in &sh.inputs { i.ring.push(&[v; BLOCK * 2]); } e.process(); let mut io = [0.0; 240]; sh.outputs[0].ring.pop(&mut io); last = io[238]; for o in &sh.outputs { o.ring.clear(); } } (t.elapsed().as_secs_f64() / (n as f64 * 0.0025) * 100.0, last) };
@@ -495,7 +523,7 @@ fn torture() {
     }
     println!("{done} réglages, {loud} blocs audibles"); assert!(done > 100 && loud > 1000);
     // Retour au calme : le son normal repasse.
-    let mut p = EngineP::default(); let s = &mut p.strips[0]; s.active = true; s.trim = 1.0; s.gain = 1.0; s.width = 1.0; s.sends = [1.0; 8]; let b = &mut p.buses[0]; b.active = true; b.gain = 1.0; b.width = 1.0;
+    let mut p = EngineP::default(); let s = &mut p.strips[0]; s.active = true; s.trim = 1.0; s.gain = 1.0; s.width = 1.0; s.sends = [1.0; MAX_BUSES]; let b = &mut p.buses[0]; b.active = true; b.gain = 1.0; b.width = 1.0;
     sh.send_params(&p); let mut last = 0.0; for _ in 0..2000 { sh.inputs[0].ring.push(&[0.25; BLOCK * 2]); e.process(); let mut io = [0.0; BLOCK * 2]; if sh.outputs[0].ring.pop(&mut io) > 0 { last = io[238]; } }
     assert!((last - 0.25).abs() < 0.01, "le son ne revient pas : {last}");
 }

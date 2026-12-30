@@ -20,6 +20,8 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("/eq.js", "text/javascript; charset=utf-8", include_bytes!("../ui/eq.js")),
     ("/panels.js", "text/javascript; charset=utf-8", include_bytes!("../ui/panels.js")),
     ("/pages.js", "text/javascript; charset=utf-8", include_bytes!("../ui/pages.js")),
+    ("/add.js", "text/javascript; charset=utf-8", include_bytes!("../ui/add.js")),
+    ("/editor.js", "text/javascript; charset=utf-8", include_bytes!("../ui/editor.js")),
     ("/voix.js", "text/javascript; charset=utf-8", include_bytes!("../ui/voix.js")),
     ("/logo.svg", "image/svg+xml", include_bytes!("../ui/logo.svg")),
     ("/font.woff2", "font/woff2", include_bytes!("../ui/fonts/font.woff2")),
@@ -91,7 +93,7 @@ fn serve(mut c: TcpStream, app: &Ready, token: &str, port: u16) -> std::io::Resu
             Ok(Message::Text(t)) => {
                 let Ok(m) = serde_json::from_str::<Value>(&t) else { continue };
                 // Les boîtes de dialogue et les gros calculs tournent à part pour ne pas figer l'interface.
-                if matches!(m["c"].as_str(), Some("pickFile" | "addSounds" | "levelSounds" | "wave" | "sound" | "pickRecFolder" | "exportSave" | "importSave" | "recStop" | "listen" | "capStop" | "replay" | "exportAll" | "importAll" | "relinkSound" | "removeSound" | "restart" | "installDeck")) {
+                if matches!(m["c"].as_str(), Some("pickFile" | "addSounds" | "levelSounds" | "wave" | "sound" | "pickRecFolder" | "exportSave" | "importSave" | "recStop" | "listen" | "capStop" | "replay" | "exportAll" | "importAll" | "relinkSound" | "removeSound" | "restart" | "installDeck" | "scan" | "power" | "powerAll" | "btLink")) {
                     let (a, tx) = (app.clone(), tx.clone());
                     std::thread::spawn(move || if let Err(e) = a.command(id, &m) { let _ = tx.send(json!({"t":"toast","kind":"error","text":e}).to_string()); });
                 } else if let Err(e) = app.command(id, &m) { let _ = tx.send(json!({"t":"toast","kind":"error","text":e}).to_string()); }

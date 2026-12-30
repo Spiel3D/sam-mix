@@ -13,7 +13,8 @@ impl Ring {
     pub fn new(frames: usize) -> Self {
         assert!(frames.is_power_of_two());
         Ring {
-            buf: (0..frames * 2).map(|_| AtomicU32::new(0)).collect(),
+            // Mémoire à zéro donnée par le système : une file qui ne sert pas n'occupe rien.
+            buf: unsafe { let l = std::alloc::Layout::array::<AtomicU32>(frames * 2).unwrap(); let p = std::alloc::alloc_zeroed(l) as *mut AtomicU32; if p.is_null() { std::alloc::handle_alloc_error(l) } Box::from_raw(std::ptr::slice_from_raw_parts_mut(p, frames * 2)) },
             mask: frames - 1,
             w: AtomicUsize::new(0),
             r: AtomicUsize::new(0),

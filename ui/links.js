@@ -1,5 +1,5 @@
 // Branchements : on tire une flèche d'une entrée vers une sortie.
-import { PALETTE, S, h, send, set, put, strip, bus, menu, toast, knob, press, field, ask, flush, ICON, dragging, toPos, dB, hooks, flag, noted } from './core.js';
+import { PALETTE, S, h, send, set, put, strip, bus, menu, toast, knob, press, field, ask, flush, ICON, dragging, toPos, dB, hooks, flag, noted, node as knot, from, origins, say, power, get } from './core.js';
 import { edge, sizeOf, keepSize, folded, fold, shrink, justOpened } from './layout.js';
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -12,7 +12,7 @@ export function link(from, to, on) {
 }
 
 /** Même chose sans glisser : clic ou clavier. */
-export function linkMenu(at, id) { const s = strip(id); menu(at, S.cfg.buses.map(b => [`${linked(s, b) ? '✓' : '   '}  ${b.name}`, () => link(id, b.id, !linked(s, b))])); }
+export function linkMenu(at, id) { const s = from(id); menu(at, S.cfg.buses.filter(b => strip(id) || !knot(b.id)).map(b => [`${linked(s, b) ? '✓' : '   '}  ${b.name}`, () => link(id, b.id, !linked(s, b))])); }
 
 // ---- page Branchements : un plan de travail libre ----
 const NW = 256, NH = 76, GRID = 10;
@@ -24,12 +24,12 @@ const key = (a, b) => a + '>' + b, split = k => k.split('>');
 const snap = v => Math.max(0, Math.round(v / GRID) * GRID);
 const isOut = id => !!bus(id), base = id => [frame(id) ? 'frames' : isOut(id) ? 'buses' : 'strips', id];
 const many = o => send({ c: 'many', ...o });
-const sendOf = k => { const [a, b] = split(k); return strip(a)?.sends[b]; };
+const sendOf = k => { const [a, b] = split(k); return from(a)?.sends[b]; };
 const DASH = { solid: 'Plein', dash: 'Tirets', dot: 'Pointillé' }, SHAPE = { curve: 'Courbe', straight: 'Droite', step: 'À angles' };
 
 function place(w) {
   // Sans position choisie : entrées à gauche, sorties à droite.
-  const P = new Map(), far = Math.max(560, Math.min(1000, w / zoom - NW - 70));
+  const nodes = S.cfg.buses.filter(b => knot(b.id)), P = new Map(), far = Math.max(nodes.length ? 820 : 560, Math.min(1000, w / zoom - NW - 70));
 const taken = [...S.cfg.strips, ...S.cfg.buses].filter(c => c.pos).map(c => [c.pos, dim(c.id)]);
   // Chaque bloc garde son rang : en ranger un ne déplace pas les autres. Et aucun ne se pose sur un bloc déjà placé.
   const stack = (l, x) => { let y = 30; for (const c of l) {
@@ -37,7 +37,7 @@ const taken = [...S.cfg.strips, ...S.cfg.buses].filter(c => c.pos).map(c => [c.p
     for (let hit; hit = taken.find(([p, d]) => p[0] < x + w && p[0] + d[0] > x && p[1] < y + h && p[1] + d[1] > y);) y = hit[0][1] + hit[1][1] + 20;
     P.set(c.id, [x, y]); y += h + 20;
   } };
-  stack(S.cfg.strips, 40); stack(S.cfg.buses, far);
+  stack(S.cfg.strips, 40); stack(nodes, Math.round((40 + far) / 20) * 10); stack(S.cfg.buses.filter(b => !knot(b.id)), far);
   return P;
 }
 function trace(a, b, v) {
@@ -61,16 +61,16 @@ export function patchView() {
 
   // --- blocs
   const node = (c, out) => {
-    const io = out ? c.output : c.source, st = S.st.dev[c.id];
-    const n = h('div', { className: 'node' + (c.mute ? ' off' : '') + (folded('n:' + c.id) ? ' small' : ''), c: c.color, 'data-node': c.id, 'data-bus': out ? c.id : null, 'data-strip': out ? null : c.id, tabIndex: 0, role: 'group', 'aria-label': c.name },
-      h('div', { className: 'row', style: 'gap:6px' }, h('b', { className: 'cut grow' }, c.name), h('button', { className: 'mute', 'aria-pressed': String(c.mute), title: c.mute ? 'Rétablir' : 'Couper', onclick: () => { set([...base(c.id), 'mute'], !c.mute); hooks.render(); } }, 'Muet')),
-      h('span', { className: 'dim row', style: 'gap:6px;min-width:0', title: st?.[1] || io.name }, h('i', { className: `dot s${st?.[0] ?? 0}`, 'data-dot': c.id }), h('span', { className: 'cut' }, io.kind === 'none' ? 'Rien de branché' : io.name || io.id)),
-      h('div', { className: 'bar' }, h('i')),
-      h('button', { className: out ? 'hole' : 'plug', html: out ? '' : ICON.tip, 'aria-label': 'Relier ' + c.name, title: out ? 'Tire vers une entrée pour relier' : 'Tire la flèche vers une sortie', onpointerdown: e => wire(e, c.id, out), onkeydown: e => { if (e.key === 'Enter' && !out) { e.preventDefault(); e.stopPropagation(); linkMenu(e.currentTarget, c.id); } } }));
+    const io = out ? c.output : c.source, st = S.st.dev[c.id], k = !!knot(c.id), slept = out && (!c.on || S.asleep[c.id]), off = () => { if (out) return send({ c: 'power', id: c.id }); set([...base(c.id), 'mute'], !c.mute); hooks.render(); };
+    const tip = go => h('button', { className: go ? 'plug' : 'hole', html: go ? ICON.tip : '', 'aria-label': `Relier ${c.name}${k ? (go ? ' à une sortie' : ' à une entrée') : ''}`, title: go ? 'Tire la flèche vers une sortie' : 'Tire vers une entrée pour relier', onpointerdown: e => wire(e, c.id, !go), onkeydown: e => { if (e.key === 'Enter' && go) { e.preventDefault(); e.stopPropagation(); linkMenu(e.currentTarget, c.id); } } });
+    const n = h('div', { className: 'node' + (c.mute ? ' off' : '') + (slept ? ' slept' : '') + (k ? ' knot' : '') + (folded('n:' + c.id) ? ' small' : ''), c: c.color, 'data-node': c.id, 'data-bus': out ? c.id : null, 'data-strip': !out || k ? c.id : null, tabIndex: 0, role: 'group', 'aria-label': c.name },
+      h('div', { className: 'row', style: 'gap:6px' }, h('b', { className: 'cut grow' }, c.name), out && c.mute && h('button', { className: 'mute', 'aria-pressed': 'true', title: 'Rétablir', onclick: () => { set([...base(c.id), 'mute'], false); hooks.render(); } }, 'Muet'), out ? power(c) : h('button', { className: 'mute', 'aria-pressed': String(c.mute), title: c.mute ? 'Rétablir' : 'Couper', onclick: off }, 'Muet')),
+      h('span', { className: 'dim row', style: 'gap:6px;min-width:0', title: out ? S.asleep[c.id] || say(c) : st?.[1] || io.name }, !k && h('i', { className: `dot s${st?.[0] ?? 0}`, 'data-dot': c.id }), h('span', { className: 'cut', 'data-say': out ? c.id : null }, out ? say(c) : io.kind === 'none' ? 'Rien de branché' : io.name || io.id)),
+      h('div', { className: 'bar' }, h('i')), (out || k) && tip(false), (!out || k) && tip(true));
     if (!folded('n:' + c.id)) n.append(edge({ className: 'corner', title: 'Tire pour changer la taille. Double-clic : taille normale.', 'aria-label': 'Taille de ' + c.name }, () => [...dim(c.id)], (x, y, m) => { S.cfg.settings.look.sizes['n:' + c.id] = [snap(Math.max(160, Math.min(620, m[0] + x / zoom))), snap(Math.max(NH - 6, Math.min(320, m[1] + y / zoom)))]; lay(); }, () => keepSize({ ['n:' + c.id]: dim(c.id) }), () => { keepSize({ ['n:' + c.id]: null }); hooks.render(); }));
     else n.addEventListener('click', e => { if (!e.target.closest('button') && !n.moved) fold('n:' + c.id, false); });
     n.addEventListener('pointerdown', e => { if (e.button === 1) { e.preventDefault(); return e.stopPropagation(); } if (!e.button && !e.target.closest('button')) { noted(c.id); grab(e, c.id); } });
-    n.addEventListener('auxclick', e => { if (e.button === 1) { e.preventDefault(); set([...base(c.id), 'mute'], !c.mute); hooks.render(); } });
+    n.addEventListener('auxclick', e => { if (e.button === 1) { e.preventDefault(); off(); } });
     n.addEventListener('dblclick', e => { if (!e.target.closest('button') && !e.shiftKey && !e.ctrlKey) shrink('n:' + c.id); });
     n.addEventListener('contextmenu', e => { e.preventDefault(); e.stopPropagation(); if (!pickN.has(c.id)) only(c.id); nodeMenu(e, c.id); });
     el.set(c.id, n); board.append(n);
@@ -127,15 +127,15 @@ export function patchView() {
     board.style.width = w + 'px'; board.style.height = t + 'px'; board.style.transform = `scale(${zoom})`; space.style.minWidth = w * zoom + 'px'; space.style.minHeight = t * zoom + 'px';
     for (const [k, l] of lines) {
       const [a, b] = split(k), v = sendOf(k); if (!v) continue;
-      const into = S.cfg.strips.filter(s => s.sends[b]?.on).sort((x, y) => P.get(x.id)[1] - P.get(y.id)[1]), n = into.length, i = into.findIndex(s => s.id === a);
+      const into = origins().filter(s => s.sends[b]?.on).sort((x, y) => P.get(x.id)[1] - P.get(y.id)[1]), n = into.length, i = into.findIndex(s => s.id === a);
       const d = trace(outP(a), inP(b, n > 1 ? (i - (n - 1) / 2) * Math.min(12, (dim(b)[1] - 18) / (n - 1)) : 0), v);
       for (const p of l.paths) p.setAttribute('d', d);
       if (!l.paths[0].getAttribute('d')) continue; const m = l.paths[0].getPointAtLength(l.paths[0].getTotalLength() / 2); l.text.setAttribute('x', m.x); l.text.setAttribute('y', m.y - v.width / 2 - 7);
     }
   }
   const paint = k => {
-    const l = lines.get(k), v = sendOf(k), [a] = split(k), bad = S.blocked.has(k), off = v.mute || bad, w = l.paths[0];
-    w.setAttribute('stroke', bad ? 'var(--red)' : `var(--c${v.color < 0 ? strip(a).color : v.color})`); w.setAttribute('stroke-width', v.width);
+    const l = lines.get(k), v = sendOf(k), [a] = split(k), bad = S.blocked.has(k), off = v.mute || bad || !(bus(split(k)[1])?.on) || knot(a)?.on === false, w = l.paths[0];
+    w.setAttribute('stroke', bad ? 'var(--red)' : `var(--c${v.color < 0 ? from(a).color : v.color})`); w.setAttribute('stroke-width', v.width);
     w.setAttribute('stroke-dasharray', { dash: `${v.width * 3} ${v.width * 2.2}`, dot: `.1 ${v.width * 2.2}` }[v.dash] || 'none'); w.setAttribute('stroke-linecap', v.dash === 'dot' ? 'round' : 'butt');
     l.g.classList.toggle('off', off); l.text.textContent = [v.label, v.mute ? 'coupée' : v.gain ? dB(v.gain) + (v.gain > -60 ? ' dB' : '') : ''].filter(Boolean).join('  ');
   };
@@ -151,10 +151,10 @@ export function patchView() {
       const v = sendOf(k), p = at(e), end = inP(b.id), from = [...v.bend]; let moved = false;
       // Près de la pointe : on rebranche ailleurs. Au milieu : on plie la flèche.
       if (Math.hypot(end.x - p.x, end.y - p.y) < 46) return wire(e, s.id, false, b.id);
-      hold(hit, e, m => { const q = at(m); if (!moved && Math.hypot(q.x - p.x, q.y - p.y) < 4) return; moved = true; set(['strips', s.id, 'sends', b.id, 'bend'], [Math.round(from[0] + q.x - p.x), Math.round(from[1] + q.y - p.y)]); lay(); }, () => { flush(); });
+      hold(hit, e, m => { const q = at(m); if (!moved && Math.hypot(q.x - p.x, q.y - p.y) < 4) return; moved = true; set([...base(s.id), 'sends', b.id, 'bend'], [Math.round(from[0] + q.x - p.x), Math.round(from[1] + q.y - p.y)]); lay(); }, () => { flush(); });
     });
     g.addEventListener('auxclick', e => { if (e.button !== 1) return; e.preventDefault(); many({ cut: [[s.id, b.id]] }); toast('Flèche enlevée. Ctrl + Z pour annuler.'); });
-    g.addEventListener('wheel', e => { if (!e.altKey) return; e.preventDefault(); const v = sendOf(k); set(['strips', s.id, 'sends', b.id, 'gain'], +Math.min(12, Math.max(-60, v.gain - Math.sign(e.deltaY || e.deltaX) * (e.shiftKey ? .1 : S.cfg.settings.look.wheel))).toFixed(1)); paint(k); lay(); }, { passive: false });
+    g.addEventListener('wheel', e => { if (!e.altKey) return; e.preventDefault(); const v = sendOf(k); set([...base(s.id), 'sends', b.id, 'gain'], +Math.min(12, Math.max(-60, v.gain - Math.sign(e.deltaY || e.deltaX) * (e.shiftKey ? .1 : S.cfg.settings.look.wheel))).toFixed(1)); paint(k); lay(); }, { passive: false });
     g.addEventListener('dblclick', e => { e.stopPropagation(); only(null, k); wireMenu(e); });
     g.addEventListener('contextmenu', e => { e.preventDefault(); e.stopPropagation(); if (!pickL.has(k)) only(null, k); wireMenu(e); });
     g.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); only(null, k); wireMenu({ clientX: 0, target: g }); } });
@@ -162,10 +162,10 @@ export function patchView() {
   /** Tire une flèche neuve, ou déplace la pointe de celle qui va vers `old`. */
   function wire(e, id, rev, old) {
     if (e.button) return; e.preventDefault(); e.stopPropagation();
-    const t = e.currentTarget, live = sv('path', { class: 'wire', 'marker-end': 'url(#tip)', 'stroke-width': 5, stroke: `var(--c${(rev ? bus(id) : strip(id)).color})` }), goal = rev ? '[data-strip]' : '[data-bus]'; let over = null, moved = false;
+    const t = e.currentTarget, live = sv('path', { class: 'wire', 'marker-end': 'url(#tip)', 'stroke-width': 5, stroke: `var(--c${(rev ? bus(id) : from(id)).color})` }), goal = (rev ? '[data-strip]' : '[data-bus]') + (knot(id) ? ':not(.knot)' : ''); let over = null, moved = false;
     hold(t, e, m => {
       if (!moved && Math.hypot(m.clientX - e.clientX, m.clientY - e.clientY) < 5) return;
-      if (!moved) { moved = true; wires.append(live); root.classList.add(rev ? 'aimrev' : 'aim'); if (old) lines.get(key(id, old)).g.style.opacity = .25; }
+      if (!moved) { moved = true; wires.append(live); root.classList.add(rev ? 'aimrev' : 'aim'); root.classList.toggle('fromnode', !!knot(id)); if (old) lines.get(key(id, old)).g.style.opacity = .25; }
       const q = at(m); live.setAttribute('d', rev ? trace(q, inP(id), {}) : trace(outP(id), q, {}));
       const x = document.elementFromPoint(m.clientX, m.clientY)?.closest(goal); if (x !== over) { over?.classList.remove('drop'); over = x; over?.classList.add('drop'); }
     }, m => {
@@ -176,23 +176,23 @@ export function patchView() {
         const to = over?.dataset.bus; if (to === old) return;
         if (!to) return many({ cut: [[id, old]] }); // lâchée dans le vide : débranchée
         if (S.blocked.has(key(id, to))) return toast(why, 'warn');
-        return many({ set: [[['strips', id, 'sends', to], { ...sendOf(key(id, old)), on: true }]], cut: [[id, old]] });
+        return many({ set: [[[...base(id), 'sends', to], { ...sendOf(key(id, old)), on: true }]], cut: [[id, old]] });
       }
       if (over) rev ? link(over.dataset.strip, id, true) : link(id, over.dataset.bus, true);
     });
   }
 
   // --- menus
-  const names = k => { const [a, b] = split(k); return `${strip(a).name} → ${bus(b).name}`; };
+  const names = k => { const [a, b] = split(k); return `${from(a).name} → ${bus(b).name}`; };
   function wireMenu(e) {
-    const ks = [...pickL], p = (k, f) => { const [a, b] = split(k); return ['strips', a, 'sends', b, f]; };
+    const ks = [...pickL], p = (k, f) => { const [a, b] = split(k); return [...base(a), 'sends', b, f]; };
     const box = h('div', { className: 'pop wide' });
     // Un changement immédiat à l'écran, envoyé en une seule étape d'annulation.
     const all = f => { const l = ks.flatMap(k => Object.entries(f(sendOf(k), k)).map(([x, v]) => { put(p(k, x), v); return [p(k, x), v]; })); ks.forEach(paint); lay(); many({ set: l }); fill(); };
     const same = f => { const v = ks.map(k => sendOf(k)[f]); return v.every(x => x === v[0]) ? v[0] : null; };
     const opt = (o, f) => h('div', { className: 'seg' }, Object.entries(o).map(([v, n]) => press(n, same(f) === v, () => all(() => ({ [f]: v })))));
     const fill = () => box.replaceChildren(
-      h('div', { className: 'links' }, ks.map(k => { const v = sendOf(k), bad = S.blocked.has(k), [a] = split(k); return h('div', { className: 'link', c: v.color < 0 ? strip(a).color : v.color }, h('i', { className: 'dot', style: 'background:var(--c)' }), h('b', { className: 'cut grow', title: names(k) }, names(k)),
+      h('div', { className: 'links' }, ks.map(k => { const v = sendOf(k), bad = S.blocked.has(k), [a] = split(k); return h('div', { className: 'link', c: v.color < 0 ? from(a).color : v.color }, h('i', { className: 'dot', style: 'background:var(--c)' }), h('b', { className: 'cut grow', title: names(k) }, names(k)),
         bad ? h('span', { style: 'color:var(--red)' }, 'Larsen') : [knob('Niveau', p(k, 'gain'), { min: -60, max: 12, def: 0, small: true, fmt: x => x <= -60 ? 'coupé' : dB(x) + ' dB' }, () => paint(k)), knob('Balance', p(k, 'pan'), { min: -1, max: 1, def: 0, step: .02, small: true, fmt: x => Math.abs(x) < .01 ? 'centre' : `${Math.round(Math.abs(x) * 100)} ${x < 0 ? 'G' : 'D'}` }), press('Muet', v.mute, () => { const n = !v.mute; put(p(k, 'mute'), n); many({ set: [[p(k, 'mute'), n]] }); paint(k); fill(); }, { className: 'mute' })],
         h('button', { className: 'bare danger', title: 'Enlever cette flèche', 'aria-label': 'Enlever ' + names(k), onclick: () => { ks.splice(ks.indexOf(k), 1); pickL.delete(k); many({ cut: [split(k)] }); ks.length ? fill() : panel.close(); } }, '✕')); })),
       ks.length > 1 ? h('div', { className: 'row wrap' }, h('span', { className: 'dim', style: 'width:78px' }, 'Ensemble'), [[-3, '−3 dB'], [3, '+3 dB']].map(([d, n]) => h('button', { onclick: () => all(v => ({ gain: Math.min(12, Math.max(-60, v.gain + d)) })) }, n)), h('button', { onclick: () => all(() => ({ gain: 0, pan: 0 })) }, 'À zéro'), h('button', { onclick: () => { const m = !ks.every(k => sendOf(k).mute); all(() => ({ mute: m })); } }, ks.every(k => sendOf(k).mute) ? 'Rétablir' : 'Couper')) : field('Texte sur la flèche', h('input', { type: 'text', maxLength: 40, value: sendOf(ks[0]).label, placeholder: 'Par exemple « voix pour Discord »', onchange: x => all(() => ({ label: x.target.value })) })),
@@ -209,8 +209,10 @@ export function patchView() {
       h('div', { className: 'pal' }, PALETTE.map(i => h('button', { c: i, 'aria-label': 'Couleur ' + (i + 1), onclick: () => { m.close(); each('color', i); } }))),
       one && ['Ouvrir ses réglages', () => openMixer(id)], one && ['Renommer', () => ask('Renommer', 'Nom', c.name, 'Renommer', n => each('name', n))],
       [ids.every(i => folded('n:' + i)) ? 'Agrandir' : 'Réduire', () => { const on = !ids.every(i => folded('n:' + i)), l = S.cfg.settings.look.folded.filter(k => !ids.some(i => k === 'n:' + i)); set(['settings', 'look', 'folded'], on ? [...l, ...ids.map(i => 'n:' + i)] : l); hooks.render(); }],
-      [off ? 'Rétablir' : 'Couper', () => each('mute', !off)], one && !out && [c.solo ? 'Arrêter le solo' : 'Écouter seul (solo)', () => each('solo', !c.solo)],
-      one && [out ? 'Changer la sortie' : 'Changer la source', () => hooks.pickFor(id)], one && !out && ['Relier à…', () => linkMenu({ x: e.clientX, y: e.clientY }, id)], one && !out && ['Dupliquer', () => send({ c: 'duplicate', id })],
+      ids.every(isOut) && [ids.every(i => bus(i).on && !S.asleep[i]) ? 'Éteindre' : 'Allumer', () => { const on = !ids.every(i => bus(i).on && !S.asleep[i]); ids.forEach(i => send({ c: 'power', id: i, on })); }],
+      one && knot(id) && ['Allumer toutes ses sorties', () => send({ c: 'powerAll', id, on: true })], one && knot(id) && ['Éteindre toutes ses sorties', () => send({ c: 'powerAll', id, on: false })],
+      [off ? 'Rétablir' : 'Couper le son', () => each('mute', !off)], one && !out && [c.solo ? 'Arrêter le solo' : 'Écouter seul (solo)', () => each('solo', !c.solo)],
+      one && !knot(id) && [out ? 'Changer la sortie' : 'Changer la source', () => hooks.pickFor(id)], one && from(id) && ['Relier à…', () => linkMenu({ x: e.clientX, y: e.clientY }, id)], one && !out && ['Dupliquer', () => send({ c: 'duplicate', id })],
       ['Entourer d’un cadre', () => frameUp({ ...surround(ids), ids })],
       ids.length > 1 && ['Aligner en colonne', () => { const l = ids.map(i => [i, P.get(i)]).sort((a, b) => a[1][1] - b[1][1]), x = Math.min(...l.map(q => q[1][0])), y = l[0][1][1]; many({ set: l.map(([i], n) => [[...base(i), 'pos'], [x, y + n * 96]]) }); }],
       ['Sélectionner ses flèches', () => { pickL.clear(); for (const k of lines.keys()) if (split(k).some(i => ids.includes(i))) pickL.add(k); pickN.clear(); mark(); }],
@@ -223,8 +225,9 @@ export function patchView() {
     toast(`${[n && `${n} bloc${n > 1 ? 's' : ''}`, a && `${a} flèche${a > 1 ? 's' : ''}`].filter(Boolean).join(' et ')} : supprimé. Ctrl + Z pour annuler.`);
   }
   const everything = () => { el.forEach((_, i) => pickN.add(i)); lines.forEach((_, k) => pickL.add(k)); mark(); };
-  const tidy = () => many({ set: [...[...el.keys()].map(i => [[...base(i), 'pos'], null]), ...[...lines.keys()].map(k => { const [a, b] = split(k); return [['strips', a, 'sends', b, 'bend'], [0, 0]]; })] });
-  area.addEventListener('contextmenu', e => { e.preventDefault(); const q = at(e), pos = [snap(q.x), snap(q.y)]; menu({ x: e.clientX, y: e.clientY }, [['Ajouter une entrée ici', () => hooks.addSource(pos)], ['Ajouter une sortie ici', () => hooks.addOutput(pos)], ['Créer une zone ici', () => frameUp({ pos, size: [340, 240] })], ['Tout sélectionner', everything], ['Ranger automatiquement', tidy]]); });
+  const tidy = () => many({ set: [...[...el.keys()].map(i => [[...base(i), 'pos'], null]), ...[...lines.keys()].map(k => { const [a, b] = split(k); return [[...base(a), 'sends', b, 'bend'], [0, 0]]; })] });
+  const addNode = pos => send({ c: 'addBus', pos, name: 'Réseau', output: { kind: 'node', name: 'Nœud' } });
+  area.addEventListener('contextmenu', e => { e.preventDefault(); const q = at(e), pos = [snap(q.x), snap(q.y)]; menu({ x: e.clientX, y: e.clientY }, [['Ajouter une entrée ici', () => hooks.addSource(pos)], ['Ajouter une sortie ici', () => hooks.addOutput(pos)], ['Ajouter un nœud ici', () => addNode(pos)], ['Créer une zone ici', () => frameUp({ pos, size: [340, 240] })], ['Tout sélectionner', everything], ['Ranger automatiquement', tidy]]); });
 
   area.addEventListener('dblclick', e => { if (justOpened() || e.target.closest('.node,g,button,.zone > *')) return; const q = at(e), pos = [snap(q.x), snap(q.y)]; menu({ x: e.clientX, y: e.clientY }, [['Ajouter une entrée ici', () => hooks.addSource(pos)], ['Ajouter une sortie ici', () => hooks.addOutput(pos)]]); });
 
@@ -259,13 +262,14 @@ export function patchView() {
   });
   function bar() {
     const n = pickN.size, a = pickL.size, t = [n && `${n} bloc${n > 1 ? 's' : ''}`, a && `${a} flèche${a > 1 ? 's' : ''}`].filter(Boolean).join(', ');
-    tools.replaceChildren(h('button', { className: 'main', onclick: () => hooks.addSource() }, 'Ajouter une entrée'), h('button', { onclick: () => hooks.addOutput() }, 'Ajouter une sortie'),
+    const air = S.cfg.buses.filter(b => b.output.kind === 'net' || b.output.kind === 'group' || S.dev.some(d => d.kind === 'bluetooth' && d.id === b.output.id)), lit = air.some(b => b.on && !S.asleep[b.id]);
+    tools.replaceChildren(h('button', { className: 'main', onclick: () => hooks.add() }, 'Ajouter'), air.length ? h('button', { className: 'airb', 'aria-pressed': String(lit), title: `${air.map(b => b.name).join(', ')} : ${lit ? 'tout éteindre' : 'tout allumer'} d’un coup`, onclick: () => send({ c: 'powerAll', id: '', on: !lit }) }, lit ? 'Éteindre le sans-fil' : 'Allumer le sans-fil') : '',
       ...(t ? [h('b', { style: 'margin-left:10px' }, t), a ? h('button', { onclick: e => { const r = e.currentTarget.getBoundingClientRect(); wireMenu({ clientX: r.left, clientY: r.bottom }); } }, a > 1 ? 'Régler les flèches' : 'Régler la flèche') : '', n ? h('button', { onclick: () => { const ids = [...pickN]; frameUp({ ...surround(ids), ids }); } }, 'Entourer d’un cadre') : '', h('button', { className: 'danger', onclick: remove }, 'Supprimer')] : [h('span', { className: 'dim', style: 'margin-left:10px' }, 'Glisse dans le vide pour sélectionner. Clic droit pour modifier.')]),
       h('span', { className: 'grow' }), h('button', { onclick: tidy }, 'Ranger'), h('div', { className: 'seg' }, h('button', { 'aria-label': 'Dézoomer', onclick: () => scale(zoom / 1.15) }, '−'), h('button', { title: 'Revenir à 100 %', onclick: () => scale(1) }, Math.round(zoom * 100) + ' %'), h('button', { 'aria-label': 'Zoomer', onclick: () => scale(zoom * 1.15) }, '+')));
   }
 
   S.cfg.frames.forEach(zone); S.cfg.strips.forEach(s => node(s, false)); S.cfg.buses.forEach(b => node(b, true));
-  for (const s of S.cfg.strips) for (const b of S.cfg.buses) if (s.sends[b.id]?.on) arrow(s, b);
+  for (const s of origins()) for (const b of S.cfg.buses) if (s.sends[b.id]?.on) arrow(s, b);
   let wide = 0; new ResizeObserver(() => { if (area.clientWidth === wide || S.drag) return; wide = area.clientWidth; P = place(wide); lay(); }).observe(area);
   mark(); requestAnimationFrame(() => { P = place(area.clientWidth || innerWidth); lay(); });
   const loud = id => { const n = el.get(id); if (n && S.m.s[id]) flag(n, id); const m = S.m.s[id]; if (m) return Math.max(m[2], m[3]); const b = S.m.b[id]; return b ? Math.max(b[0], b[1]) : -99; };

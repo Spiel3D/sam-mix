@@ -20,12 +20,20 @@ pub struct Slot {
     pub latency: AtomicU32,
     /// Files annexes d'une entrée « type d'applis », une par appli.
     pub subs: Vec<Slot>,
+    /// Sortie sans fil qui rend l'appareil : plus aucun son, ou arrêt demandé depuis la télé.
+    pub tired: AtomicBool,
+    /// Vient d'être allumée : une seule demande de connexion Bluetooth.
+    pub knock: AtomicBool,
+    /// Volume de l'appareil lui-même, de 0 à 100 ; -1 s'il ne le donne pas. `ask` : volume demandé.
+    pub volume: AtomicI32, pub ask: AtomicI32,
+    /// Minutes sans aucun son avant de rendre l'appareil (f32) ; 0 = jamais.
+    pub idle: AtomicU32,
 }
 impl Slot {
     pub const SUBS: usize = 12;
     pub fn new() -> Self { Self::sized(16384, 0) }
     fn sized(n: usize, subs: usize) -> Self {
-        Slot { subs: (0..subs).map(|_| Slot::sized(4096, 0)).collect(), ring: Ring::new(n), state: AtomicU8::new(0), error: Mutex::default(), flowing: AtomicBool::new(false), drops: AtomicU32::new(0), latency: AtomicU32::new(0) }
+        Slot { subs: (0..subs).map(|_| Slot::sized(4096, 0)).collect(), ring: Ring::new(n), state: AtomicU8::new(0), error: Mutex::default(), flowing: AtomicBool::new(false), drops: AtomicU32::new(0), latency: AtomicU32::new(0), tired: AtomicBool::new(false), knock: AtomicBool::new(false), volume: AtomicI32::new(-1), ask: AtomicI32::new(-1), idle: AtomicU32::new(0) }
     }
     pub fn set(&self, s: State, msg: &str) {
         self.state.store(s as u8, Relaxed);
@@ -157,7 +165,7 @@ impl Shared {
             rules: Mutex::default(),
             transport: (0..MAX_STRIPS).map(|_| Transport { seek: AtomicI32::new(-1), ..Default::default() }).collect(),
             inputs: (0..MAX_STRIPS).map(|_| Slot::sized(16384, Slot::SUBS)).collect(),
-            outputs: (0..MAX_BUSES).map(|_| Slot::new()).collect(),
+            outputs: (0..MAX_BUSES).map(|_| Slot::sized(16384, 6)).collect(),
             params: Mutex::new((false, Box::default())),
             strip_m: (0..MAX_STRIPS).map(|_| StripMeter::default()).collect(),
             bus_m: (0..MAX_BUSES).map(|_| BusMeter::default()).collect(),

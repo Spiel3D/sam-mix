@@ -38,6 +38,8 @@ struct Inner {
     take: Option<Take>,
     missing: HashSet<String>,
     dim: bool,
+    /// Sorties sans fil rendues (silence, arrêt depuis la télé) : elles attendent un clic. Identifiant -> raison.
+    asleep: HashMap<String, String>,
 }
 pub struct App { pub pre: Preview, replay: Replay, wake: (Mutex<bool>, std::sync::Condvar), pub sh: Arc<Shared>, store: Store, inner: Mutex<Inner>, clients: Mutex<Vec<Client>>, next: AtomicU64, host: HostFn, pub stopping: AtomicBool, music: PathBuf, t0: Instant, refused: Mutex<HashSet<String>>, boot: std::sync::OnceLock<u32> }
 
@@ -71,9 +73,11 @@ impl App {
         let routed = std::fs::read_to_string(store.dir.join("routage.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         let app = Arc::new(App {
             pre: Preview::new(sh.board.bank.clone()), replay: Replay::default(), wake: Default::default(), t0, refused: Default::default(), boot: Default::default(), sh: sh.clone(), store, music, host, next: AtomicU64::new(1), stopping: AtomicBool::new(false), clients: Mutex::default(),
-            inner: Mutex::new(Inner { cfg, slots: HashMap::new(), sup: Supervisor::new(sh), undo: vec![], redo: vec![], last_key: String::new(), last_at: Instant::now(), dirty: None, devices, apps: vec![], rec: None, tap: None, routed, notice, glide: None, take: None, missing: HashSet::new(), dim: false }),
+            inner: Mutex::new(Inner { cfg, slots: HashMap::new(), sup: Supervisor::new(sh), undo: vec![], redo: vec![], last_key: String::new(), last_at: Instant::now(), dirty: None, devices, apps: vec![], rec: None, tap: None, routed, notice, glide: None, take: None, missing: HashSet::new(), dim: false, asleep: HashMap::new() }),
         });
-        { let mut i = app.inner.lock().unwrap_or_else(|e| e.into_inner()); app.apply(&mut i); app.load_bank(&mut i); i.dirty = Some(Instant::now()); }
+        { let mut i = app.inner.lock().unwrap_or_else(|e| e.into_inner()); // Au démarrage, la télé n'est pas prise : elle attend que tu rallumes sa sortie.
+            i.asleep = i.cfg.mix.buses.iter().filter(|b| b.on && b.output.kind == OutKind::Net).map(|b| (b.id.clone(), "En veille depuis le démarrage. Rallume-la quand tu veux.".to_string())).collect();
+            app.apply(&mut i); app.load_bank(&mut i); i.dirty = Some(Instant::now()); crate::backend::AWAKE.store(true, Relaxed); }
         app
     }
 
@@ -86,7 +90,7 @@ impl App {
         // Pendant un passage en douceur, ce qui s'en va reste branché jusqu'au silence.
         let mix = self.now(i);
         let live: HashSet<&String> = mix.strips.iter().map(|s| &s.id).chain(mix.buses.iter().map(|b| &b.id)).collect();
-        i.slots.retain(|k, _| live.contains(k));
+        i.slots.retain(|k, _| live.contains(k)); i.asleep.retain(|k, _| live.contains(k));
         for (ids, max) in [(mix.strips.iter().map(|s| s.id.clone()).collect::<Vec<_>>(), MAX_STRIPS), (mix.buses.iter().map(|b| b.id.clone()).collect(), MAX_BUSES)] {
             let mut used: HashSet<usize> = ids.iter().filter_map(|k| i.slots.get(k).copied()).collect();
             for k in ids { if !i.slots.contains_key(&k) { if let Some(n) = (0..max).find(|n| !used.contains(n)) { used.insert(n); i.slots.insert(k, n); } } }
@@ -102,7 +106,11 @@ impl App {
         }
         for b in &mix.buses {
             if let Some(&n) = i.slots.get(&b.id) {
-                outs[n] = match b.output.kind { OutKind::None => OutSpec::None, OutKind::Device => OutSpec::Device { id: b.output.id.clone(), name: b.output.name.clone() }, OutKind::Vban => OutSpec::Vban { host: b.output.id.clone(), stream: b.output.stream.clone() } };
+                outs[n] = match b.output.kind { OutKind::None => OutSpec::None, OutKind::Device => OutSpec::Device { id: b.output.id.clone(), name: b.output.name.clone() }, OutKind::Vban => OutSpec::Vban { host: b.output.id.clone(), stream: b.output.stream.clone() }, OutKind::Node => OutSpec::None, OutKind::Group => OutSpec::Group { kind: b.output.id.clone() }, OutKind::Net => OutSpec::Net { id: b.output.id.clone(), url: b.output.url.clone() } };
+                self.sh.outputs[n].idle.store(b.idle.to_bits(), Relaxed);
+                // Éteinte, ou sans fil et plus rien d'allumé ne s'y dirige : l'appareil est rendu.
+                if !b.on || b.wireless() && !i.cfg.mix.fed(b) { outs[n] = OutSpec::None; i.asleep.remove(&b.id); }
+                if i.asleep.contains_key(&b.id) { outs[n] = OutSpec::None; }
             }
         }
         for (n, x) in ins.into_iter().enumerate() { i.sup.input(n, x, t); }
@@ -179,9 +187,9 @@ impl App {
     fn toast(&self, kind: &str, text: &str) { self.send(&json!({"t":"toast","kind":kind,"text":text}).to_string(), 0); }
     fn state(&self, i: &Inner) -> String {
         let m = &i.cfg.mix;
-        let blocked: Vec<_> = m.strips.iter().flat_map(|s| m.buses.iter().filter(|b| feeds_back(s, b)).map(|b| json!([s.id, b.id]))).collect();
+        let blocked: Vec<_> = m.strips.iter().flat_map(|s| m.buses.iter().filter(|b| m.loops(s, b)).map(|b| json!([s.id, b.id]))).collect();
         let cfg = serde_json::to_string(&i.cfg).unwrap_or_default();
-        let rest = json!({"t":"state","dim":i.dim,"missing":i.missing,"take":i.take.as_ref().map(|t| &t.src),"devices":i.devices,"apps":i.apps,"voices":crate::voices::builtin(),"types":crate::apps::TYPES,"blocked":blocked,"saves":self.store.list(),"rec":i.rec.as_ref().map(|r| json!({"bus":r.bus,"file":r.path.file_name().map(|f| f.to_string_lossy())})),
+        let rest = json!({"t":"state","dim":i.dim,"asleep":i.asleep,"missing":i.missing,"take":i.take.as_ref().map(|t| &t.src),"devices":i.devices,"apps":i.apps,"voices":crate::voices::builtin(),"types":crate::apps::TYPES,"blocked":blocked,"saves":self.store.list(),"rec":i.rec.as_ref().map(|r| json!({"bus":r.bus,"file":r.path.file_name().map(|f| f.to_string_lossy())})),
             "undo":!i.undo.is_empty(),"redo":!i.redo.is_empty(),"boot":self.boot.get(),"version":env!("CARGO_PKG_VERSION"),"recFolder":self.rec_dir(&i.cfg),"max":[MAX_STRIPS,MAX_BUSES,MAX_BANDS]}).to_string();
         // La configuration est insérée telle quelle pour garder des nombres courts (0.1 et non 0.10000000149).
         format!("{},\"cfg\":{cfg}}}", &rest[..rest.len() - 1])
@@ -222,7 +230,7 @@ impl App {
         clean.clean();
         let tail = path.last().and_then(Value::as_str).unwrap_or("");
         let has = |k: &str| path.iter().any(|p| p == k);
-        let structural = clean != c || has("source") || has("output") || (has("sends") && matches!(tail, "on" | "mute")) || has("hotkeys") || has("settings") || has("apps") || has("presets") || tail == "voice" || (has("voices") && path.len() < 3);
+        let structural = clean != c || has("source") || has("output") || (has("sends") && matches!(tail, "on" | "mute")) || has("hotkeys") || has("settings") || has("apps") || has("presets") || tail == "voice" || (has("buses") && matches!(tail, "on" | "mute" | "idle") && path.len() == 3) || (has("voices") && path.len() < 3);
         if has("sounds") {
             i.cfg = clean;
             self.load_bank(&mut i);
@@ -236,6 +244,7 @@ impl App {
         if auto { platform::set_autostart(i.cfg.settings.autostart); }
         // La fenêtre s'ouvre avant la lecture des réglages : ce choix est donc aussi noté dans un petit fichier.
         if gpu { let f = self.store.dir.join(GPU_FLAG); let _ = if i.cfg.settings.gpu { std::fs::write(f, "") } else { std::fs::remove_file(f) }; (self.host)(Host::Redraw); }
+        if has("voices") && i.cfg.sounds.iter().any(|x| x.fx.as_ref().is_some_and(|f| !f.voice.is_empty())) { self.load_bank(&mut i); }
         if structural { self.apply(&mut i); } else { self.push_params(&i); }
         self.touch(&mut i);
         if structural { self.send_state(&i); } else { self.send(&json!({"t":"patch","p":path,"v":val,"undo":true}).to_string(), from); }
@@ -252,6 +261,19 @@ impl App {
     }
     pub fn hotkeys(&self) -> Vec<Hotkey> { self.inner.lock().unwrap_or_else(|e| e.into_inner()).cfg.hotkeys.clone() }
     pub fn settings(&self) -> Settings { self.inner.lock().unwrap_or_else(|e| e.into_inner()).cfg.settings.clone() }
+
+    fn power(&self, ids: &[String], on: bool) -> Res {
+        let bt: Vec<String> = {
+            let mut i = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            for id in ids { i.asleep.remove(id); }
+            let paired = i.devices.iter().filter(|d| d.kind == "bluetooth").map(|d| d.id.clone()).collect::<HashSet<_>>();
+            i.cfg.mix.buses.iter().filter(|b| ids.contains(&b.id) && b.on && !on && b.output.kind == OutKind::Device && paired.contains(&b.output.id)).map(|b| b.output.id.clone()).collect()
+        };
+        self.edit(|x| { for b in x.buses.iter_mut().filter(|b| ids.contains(&b.id)) { b.on = on; } Ok(()) })?;
+        // Une enceinte Bluetooth éteinte ici doit pouvoir servir au téléphone.
+        for id in bt { std::thread::sleep(Duration::from_millis(150)); let _ = platform::bt_link(&id, false); }
+        Ok(())
+    }
 
     /// Raccourci clavier. `down` : appui ou relâchement.
     pub fn trigger(&self, h: &Hotkey, down: bool) {
@@ -359,7 +381,10 @@ impl App {
                 i.tap = sel.map(|n| (id, n));
             }
             // Relie ou coupe une entrée et une sortie (flèche tirée à la souris).
-            "link" => { let (a, b, on) = (s(m, "from"), s(m, "to"), m["on"].as_bool()); self.edit(|x| { let e = x.strips.iter_mut().find(|s| s.id == a).ok_or("Source introuvable")?; let v = e.sends.entry(b.into()).or_insert(SendTo { on: false, ..Default::default() }); v.on = on.unwrap_or(!v.on || v.mute); v.mute = false; Ok(()) })? }
+            "link" => { let (a, b, on) = (s(m, "from"), s(m, "to"), m["on"].as_bool()); self.edit(|x| { if a == b { return Err("Un nœud ne peut pas s'envoyer à lui-même".into()); }
+                let to_node = x.buses.iter().any(|t| t.id == b && t.is_node());
+                let sends = if let Some(e) = x.strips.iter_mut().find(|s| s.id == a) { &mut e.sends } else { let e = x.buses.iter_mut().find(|n| n.id == a && n.is_node()).ok_or("Source introuvable")?; if to_node { return Err("Un nœud s'envoie vers une sortie, pas vers un autre nœud".into()); } &mut e.sends };
+                let v = sends.entry(b.into()).or_insert(SendTo { on: false, ..Default::default() }); v.on = on.unwrap_or(!v.on || v.mute); v.mute = false; Ok(()) })? }
             // Plusieurs changements en une seule étape d'annulation (sélection multiple).
             // set : [[chemin, valeur]…], cut : [[entrée, sortie]…] flèches effacées, remove : blocs supprimés.
             "many" => {
@@ -370,7 +395,7 @@ impl App {
                     *walk(&mut v, p).ok_or("Réglage inconnu")? = x[1].clone();
                 }
                 let mut c: Config = serde_json::from_value(v).map_err(|_| "Valeur refusée")?;
-                for x in m["cut"].as_array().into_iter().flatten() { if let (Some(a), Some(b)) = (x[0].as_str(), x[1].as_str()) { if let Some(e) = c.mix.strips.iter_mut().find(|e| e.id == a) { e.sends.remove(b); } } }
+                for x in m["cut"].as_array().into_iter().flatten() { if let (Some(a), Some(b)) = (x[0].as_str(), x[1].as_str()) { if let Some(e) = c.mix.strips.iter_mut().find(|e| e.id == a) { e.sends.remove(b); } if let Some(e) = c.mix.buses.iter_mut().find(|e| e.id == a) { e.sends.remove(b); } } }
                 for id in m["remove"].as_array().into_iter().flatten().filter_map(Value::as_str) { c.mix.strips.retain(|e| e.id != id); c.mix.buses.retain(|e| e.id != id); c.mix.frames.retain(|e| e.id != id); }
                 if let Some(f) = m.get("frame") { if let Ok(f) = serde_json::from_value::<Frame>(f.clone()) { c.mix.frames.push(f); } }
                 c.clean();
@@ -419,10 +444,27 @@ impl App {
                 self.edit(|x| {
                     if x.buses.len() >= MAX_BUSES { return Err(format!("Maximum atteint : {MAX_BUSES} sorties")); }
                     let color = (0..12).rev().find(|c| x.buses.iter().all(|b| b.color != *c)).unwrap_or(0);
-                    x.buses.push(Bus { id: new_id(), pos, name: if name.is_empty() { "Sortie".into() } else { name }, color, output: out, ..Default::default() });
+                    if out.kind == OutKind::Group && x.buses.iter().any(|b| b.output.kind == OutKind::Group && b.output.id == out.id) { return Err("Cette sortie générale existe déjà".into()); }
+                    if out.kind == OutKind::Net && x.buses.iter().any(|b| b.output.kind == OutKind::Net && b.output.id == out.id) { return Err("Cet appareil a déjà sa sortie".into()); }
+                    let limiter = Limiter { on: out.kind != OutKind::Node, ..Default::default() };
+                    x.buses.push(Bus { id: new_id(), limiter, pos, name: if name.is_empty() { "Sortie".into() } else { name }, color, output: out, ..Default::default() });
                     Ok(())
                 })?
             }
+            // Allume ou éteint une sortie. Éteinte, elle garde tout, mais l'appareil est rendu.
+            "power" => { let id = s(m, "id").to_string(); let on = { let i = self.inner.lock().unwrap_or_else(|e| e.into_inner()); let b = i.cfg.mix.buses.iter().find(|b| b.id == id).ok_or("Cette sortie n'existe plus")?; m["on"].as_bool().unwrap_or(!b.on || i.asleep.contains_key(&id)) }; self.power(&[id], on)?; }
+            // Toutes les sorties d'un nœud, ou toutes les sorties sans fil.
+            "powerAll" => {
+                let l: Vec<String> = { let i = self.inner.lock().unwrap_or_else(|e| e.into_inner()); let x = &i.cfg.mix; let n = x.buses.iter().find(|b| b.id == s(m, "id"));
+                    x.buses.iter().filter(|b| !b.is_node() && match n { Some(n) => n.sends.get(&b.id).is_some_and(SendTo::live), None => b.wireless() || i.devices.iter().any(|d| d.kind == "bluetooth" && d.id == b.output.id) }).map(|b| b.id.clone()).collect() };
+                if l.is_empty() { return Err("Aucune sortie à allumer : tire d'abord des flèches vers tes enceintes".into()); }
+                self.power(&l, m["on"].as_bool().unwrap_or(true))?;
+            }
+            // Cherche les appareils du réseau et les enceintes jumelées. L'interface redemande tant que son panneau est ouvert.
+            "scan" => { let net = crate::net::scan(&self.stopping); let paired = platform::paired(); let msg = json!({"t":"net","net":net,"paired":paired}).to_string(); if let Some(c) = self.clients.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|c| c.id == from) { let _ = c.tx.send(msg); } }
+            "btLink" => { platform::bt_link(s(m, "id"), m["on"].as_bool().unwrap_or(true))?; }
+            // Volume de la télé ou de l'enceinte elle-même.
+            "netVol" => { let i = self.inner.lock().unwrap_or_else(|e| e.into_inner()); if let Some(o) = i.slots.get(s(m, "id")).filter(|_| i.cfg.mix.buses.iter().any(|b| b.id == s(m, "id"))).and_then(|n| self.sh.outputs.get(*n)) { o.ask.store(m["v"].as_i64().unwrap_or(0).clamp(0, 100) as i32, Relaxed); } }
             "duplicate" => { let id = s(m, "id"); self.edit(|x| { let n = x.strips.iter().position(|s| s.id == id).ok_or("Source introuvable")?; if x.strips.len() >= MAX_STRIPS { return Err("Maximum de sources atteint".into()); } let mut c = x.strips[n].clone(); c.id = new_id(); c.name.push_str(" (2)"); if let Some(p) = &mut c.pos { p[0] += 30.0; p[1] += 30.0; } x.strips.insert(n + 1, c); Ok(()) })? }
             "remove" => { let id = s(m, "id"); self.edit(|x| { x.strips.retain(|s| s.id != id); x.buses.retain(|b| b.id != id); Ok(()) })? }
             "move" => {
@@ -487,7 +529,10 @@ impl App {
                 // La copie est effacée seulement si plus rien ne s'en sert, sauvegardes comprises.
                 if let Some(p) = gone.filter(|p| Path::new(p).starts_with(self.store.bank()) && !i.cfg.sounds.iter().any(|x| x.path == *p)) { if !self.store.list().iter().any(|s| self.store.read(&s.file).is_ok_and(|c| c.sounds.iter().any(|x| x.path == p))) { let _ = std::fs::remove_file(p); } }
                 self.load_bank(&mut i); self.touch(&mut i); self.send_state(&i); }
-            "dupSound" => { let mut i = self.inner.lock().unwrap_or_else(|e| e.into_inner()); let id = s(m, "id"); let n = i.cfg.sounds.iter().position(|x| x.id == id).ok_or("Son introuvable")?; if i.cfg.sounds.len() >= 500 { return Err("Maximum atteint : 500 sons".into()); } let mut c = i.cfg.sounds[n].clone(); c.id = new_id(); c.name.push_str(" (2)"); i.cfg.sounds.insert(n + 1, c); self.load_bank(&mut i); self.touch(&mut i); self.send_state(&i); }
+            "dupSound" => { let mut i = self.inner.lock().unwrap_or_else(|e| e.into_inner()); let id = s(m, "id"); let n = i.cfg.sounds.iter().position(|x| x.id == id).ok_or("Son introuvable")?; if i.cfg.sounds.len() >= 500 { return Err("Maximum atteint : 500 sons".into()); } let mut c = i.cfg.sounds[n].clone(); c.id = new_id();
+                // « Garder les deux » : la copie redevient le son d'origine, et la version modifiée prend le nom de son effet.
+                if m["plain"] == true { let e = s(m, "name"); let e = if e.is_empty() { "modifié" } else { e }; c.fx = None; let x = &mut i.cfg.sounds[n]; let tag = format!(" ({e})"); if !x.name.ends_with(&tag) { x.name.push_str(&tag); } i.cfg.sounds.insert(n, c); }
+                else { c.name.push_str(" (2)"); i.cfg.sounds.insert(n + 1, c); } self.load_bank(&mut i); self.touch(&mut i); self.send_state(&i); }
             // Le fichier a disparu : on en choisit un autre pour ce son.
             "relinkSound" => { let id = s(m, "id").to_string(); if let Some(p) = self.pick(|tx| Host::PickOpen(self.music.clone(), AUDIO.to_vec(), tx)) {
                 let bank = self.store.bank(); let _ = std::fs::create_dir_all(&bank); let to = crate::pack::free(&bank, &p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
@@ -540,11 +585,11 @@ impl App {
             // Met les sons au même volume perçu. Sans `id`, tous.
             "levelSounds" => {
                 let target = m["target"].as_f64().unwrap_or(-18.0) as f32;
-                let list: Vec<Sound> = self.inner.lock().unwrap_or_else(|e| e.into_inner()).cfg.sounds.iter().filter(|x| s(m, "id").is_empty() || x.id == s(m, "id")).cloned().collect();
+                let list: Vec<crate::sounds::SoundP> = { let i = self.inner.lock().unwrap_or_else(|e| e.into_inner()); i.cfg.sounds.iter().filter(|x| s(m, "id").is_empty() || x.id == s(m, "id")).map(|x| i.cfg.sound(x)).collect() };
                 let (mut ok, mut bad) = (0, 0);
                 for x in list {
                     let Ok(p) = self.sh.board.bank.load(&x.path) else { bad += 1; continue };
-                    let n = p.len() / 2; let e = if x.end > 0.0 { crate::sounds::frames(x.end).min(n) } else { n }; let a = crate::sounds::frames(x.start).min(e);
+                    let n = p.len() / 2; let e = if x.end > 0 { x.end.min(n) } else { n }; let a = x.start.min(e);
                     let g = (crate::sounds::level_gain(&p[a * 2..e * 2], target) * 10.0).round() / 10.0;
                     if let Some(y) = self.inner.lock().unwrap_or_else(|e| e.into_inner()).cfg.sounds.iter_mut().find(|y| y.id == x.id) { y.gain = g; ok += 1; }
                 }
@@ -563,7 +608,7 @@ impl App {
                 let (id, to) = (s(m, "id").to_string(), s(m, "to").to_string());
                 let (path, cur) = {
                     let i = self.inner.lock().unwrap_or_else(|e| e.into_inner()); let x = &i.cfg.mix;
-                    if !to.is_empty() { let v = x.strips.iter().find(|e| e.id == id).and_then(|e| e.sends.get(&to)).ok_or("Cette flèche n'existe plus")?; (vec![json!("strips"), json!(id), json!("sends"), json!(to), json!("gain")], v.gain) }
+                    if !to.is_empty() { let l = if x.strips.iter().any(|e| e.id == id) { "strips" } else { "buses" }; let v = x.strips.iter().find(|e| e.id == id).map(|e| &e.sends).or(x.buses.iter().find(|e| e.id == id).map(|e| &e.sends)).and_then(|e| e.get(&to)).ok_or("Cette flèche n'existe plus")?; (vec![json!(l), json!(id), json!("sends"), json!(to), json!("gain")], v.gain) }
                     else if let Some(e) = x.strips.iter().find(|e| e.id == id) { (vec![json!("strips"), json!(id), json!("fader")], e.fader) }
                     else { (vec![json!("buses"), json!(id), json!("fader")], x.buses.iter().find(|e| e.id == id).ok_or("Ce canal n'existe plus")?.fader) }
                 };
@@ -607,7 +652,7 @@ impl App {
             "recStart" => {
                 let mut i = self.inner.lock().unwrap_or_else(|e| e.into_inner());
                 if i.rec.is_some() { return Ok(()); }
-                let id = match s(m, "bus") { "" => i.cfg.mix.buses.first().map(|b| b.id.clone()).unwrap_or_default(), b => b.to_string() };
+                let id = match s(m, "bus") { "" => i.cfg.mix.buses.iter().find(|b| !b.is_node()).or(i.cfg.mix.buses.first()).map(|b| b.id.clone()).unwrap_or_default(), b => b.to_string() };
                 let Some(b) = i.cfg.mix.buses.iter().find(|b| b.id == id) else { return Err("Choisis la sortie à enregistrer".into()) };
                 let base = format!("{} {}", crate::store::safe_name(&b.name), stamp());
                 let n = *i.slots.get(&id).ok_or("Sortie introuvable")?;
@@ -696,6 +741,12 @@ impl App {
                 if last_backup.elapsed() > Duration::from_secs(1800) { last_backup = Instant::now(); self.store.backup("Automatique", &i.cfg); self.send_state(&i); }
                 if i.rec.as_ref().is_some_and(Recorder::failed) { if let Some(r) = i.rec.take() { r.finish(&self.sh); } self.toast("error", "Enregistrement arrêté : le disque est plein ou inaccessible"); self.send_state(&i); }
             }
+            {
+                // Une sortie sans fil a rendu son appareil : elle ne repart qu'à la demande.
+                let mut i = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                let l: Vec<(String, String, String)> = i.cfg.mix.buses.iter().filter_map(|b| { let o = self.sh.outputs.get(*i.slots.get(&b.id)?)?; (b.output.kind == OutKind::Net && o.tired.swap(false, Relaxed)).then(|| (b.id.clone(), b.name.clone(), o.get().1)) }).collect();
+                if !l.is_empty() { for (id, name, why) in l { self.toast(if why.starts_with("Rendue") || why.starts_with("Arrêtée") { "info" } else { "warn" }, &format!("{name} : {why}")); i.asleep.insert(id, why); } self.apply(&mut i); self.send_state(&i); }
+            }
             // Fenêtre ouverte mais page muette depuis 10 s : son affichage est tombé.
             // Plus personne devant : la boucle d'essai et les tics s'arrêtent, le micro revient aux autres.
             if mute == 6 { self.sh.trial.stop(); self.sh.ticks.store(false, Relaxed); }
@@ -776,7 +827,7 @@ impl App {
                 let mut play = serde_json::Map::new();
                 let mut cuts = serde_json::Map::new();
                 for (id, n) in &strips { dev.insert(id.clone(), st(&self.sh.inputs[*n])); let c = self.sh.strip_m[*n].read_cuts(); if !c.is_empty() { cuts.insert(id.clone(), json!(c)); } let t = &self.sh.transport[*n]; play.insert(id.clone(), json!([t.playing.load(Relaxed), t.pos.load(Relaxed), t.len.load(Relaxed)])); }
-                for (id, n) in &buses { dev.insert(id.clone(), st(&self.sh.outputs[*n])); }
+                for (id, n) in &buses { let o = &self.sh.outputs[*n]; let mut v = st(o); v.as_array_mut().unwrap().push(json!(o.volume.load(Relaxed))); dev.insert(id.clone(), v); }
                 let rec = self.inner.lock().unwrap_or_else(|e| e.into_inner()).rec.as_ref().map(|r| r.frames.load(Relaxed) / 48000);
                 self.pump(&json!({"t":"st","dev":dev,"play":play,"cuts":cuts,"rec":rec,"take":self.inner.lock().unwrap_or_else(|e| e.into_inner()).take.as_ref().map(|t| t.data.lock().unwrap_or_else(|e| e.into_inner()).len() / 96_000),"load":(self.sh.load.take() * 100.0).round(),"late":self.sh.late.load(Relaxed)}).to_string());
             }
@@ -817,11 +868,11 @@ fn spectrum(t: &Tap, fft: &dyn rustfft::Fft<f32>, win: &[f32], hold: &mut [f32])
     }).collect()
 }
 
-/// Tranches (bits 0 à 15) et sorties (bits 16 à 23) désignées par leurs identifiants.
+/// Tranches (bits 0 à 15) et sorties (bits 16 à 29) désignées par leurs identifiants.
 fn mask(i: &Inner, ids: &[String]) -> u32 { ids.iter().filter_map(|id| i.slots.get(id).map(|n| 1u32 << if i.cfg.mix.buses.iter().any(|b| b.id == *id) { 16 + n } else { *n })).fold(0, |a, b| a | b) }
 /// Ce que l'on entend, plus sa propre voix si elle n'y est pas déjà.
 fn replay_guess(m: &Mix) -> Vec<String> {
-    let bus = m.buses.iter().find(|b| b.listen).or(m.buses.first());
+    let bus = m.buses.iter().find(|b| b.listen).or(m.buses.iter().find(|b| !b.is_node())).or(m.buses.first());
     let mic = m.strips.iter().find(|s| s.source.kind == SourceKind::Device).filter(|s| !bus.is_some_and(|b| s.sends.get(&b.id).is_some_and(|x| x.on && !x.mute)));
     bus.map(|b| b.id.clone()).into_iter().chain(mic.map(|s| s.id.clone())).collect()
 }

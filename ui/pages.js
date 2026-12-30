@@ -1,6 +1,6 @@
 // Pages Raccourcis et Réglages : un menu à gauche, une rubrique à la fois.
 import { PALETTE, COLORS, THEMES, applyLook, S, h, send, set, get, chan, num, choose, toast, hooks, refresh, flush } from './core.js';
-import { ACT, capture, chans, helpList, guide } from './panels.js';
+import { ACT, capture, chans, helpList, guide, savesPage } from './panels.js';
 
 const svg = d => `<svg viewBox="0 0 18 18" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
 const DRAW = {
@@ -9,7 +9,8 @@ const DRAW = {
   mute: 'M9 2a2.500 2.500 0 0 1 2.500 2.500v4a2.500 2.500 0 0 1-5 0v-4A2.500 2.500 0 0 1 9 2zM4 9a5 5 0 0 0 10 0M9 14v2M2.500 2.500l13 13', play: 'M5 3l10 6-10 6z', stop: 'M4 4h10v10H4z', voice: 'M9 2a2.500 2.500 0 0 1 2.500 2.500v4a2.500 2.500 0 0 1-5 0v-4A2.500 2.500 0 0 1 9 2zM4 9a5 5 0 0 0 10 0M9 14v2', load: 'M3 2.500h9.500l2.500 2.500v10.500H3zM6 2.500v4h5v-4M6 15.500v-5h6v5', rec: 'M9 14.500a5.500 5.500 0 1 0 0-11 5.500 5.500 0 0 0 0 11zM9 9.200v-.4',
 };
 /** Page à rubriques. `tabs` : clé → [nom, dessin, contenu]. */
-const at = { keys: 'keys', settings: 'sound' };
+const at = { settings: 'saves' };
+export const chapter = k => { at.settings = k; };
 function split(page, tabs) {
   if (!tabs[at[page]]) at[page] = Object.keys(tabs)[0]; const [name, , make] = tabs[at[page]];
   return h('div', { className: 'book' }, h('nav', { className: 'menuv', 'aria-label': 'Rubriques' }, Object.entries(tabs).map(([k, [n, d]]) => h('button', { 'aria-current': String(k === at[page]), onclick: () => { at[page] = k; hooks.render(); } }, h('span', { className: 'gly', html: svg(DRAW[d]) }), n))),
@@ -47,14 +48,11 @@ function board() {
       h('div', { className: 'does' }, choose(Object.entries(ACT), k.action, v => edit(i, { action: v, target: [...ON, 'send'].includes(v) && chan(k.target) ? k.target : '' }), { 'aria-label': 'Action' }), target(k, i)), h('button', { className: 'bare x', title: 'Enlever ce raccourci', 'aria-label': 'Enlever ' + k.label, onclick: () => up(l.filter((_, j) => j !== i)) }, '✕')))) : null,
     h('div', { className: 'row' }, h('button', { className: 'main', onclick: () => add('mute', mic) }, 'Ajouter un raccourci')),
     ideas.length ? h('section', { className: 'group' }, h('h3', {}, l.length ? 'Idées' : 'Pour commencer'), h('p', { className: 'dim' }, 'Clique, puis appuie sur la touche de ton choix.'), h('div', { className: 'ideas' }, ideas.map(([n, a, t]) => h('button', { onclick: () => add(a, t ? mic : '') }, n)))) : null,
-    h('p', { className: 'dim' }, 'Un jeu lancé en administrateur ? Lance aussi Sam Mix en administrateur, sinon Windows bloque la touche.')];
+    deck(), h('p', { className: 'dim' }, 'Un jeu lancé en administrateur ? Lance aussi Sam Mix en administrateur, sinon Windows bloque la touche.')];
 }
 const DECK = [['Jouer un son', 'play', 5], ['Changer de voix', 'voice', 6], ['Arrêter les sons', 'stop', 8], ['Couper, rétablir', 'mute', 0], ['Volume', 'sound', 4], ['Charger une sauvegarde', 'load', 2], ['Enregistrer', 'rec', 8]];
-const deck = () => [h('p', { className: 'dim lead' }, 'Sept actions à glisser sur tes touches. Elles s’allument quand le son joue, quand la voix est active ou quand le micro est coupé.'),
-  h('div', { className: 'deck' }, DECK.map(([n, d, c]) => h('div', { c }, h('span', { html: svg(DRAW[d]) }), n))),
-  h('div', { className: 'row' }, h('button', { className: 'main', onclick: () => send({ c: 'installDeck' }) }, 'Installer le plugin Stream Deck')),
-  h('p', { className: 'dim' }, 'Tu l’avais déjà ? Réinstalle-le après chaque mise à jour de Sam Mix, puis ferme et rouvre le logiciel Stream Deck. Tes touches restent en place.')];
-export const keysPage = () => split('keys', { keys: ['Raccourcis clavier', 'keys', board], deck: ['Stream Deck', 'deck', deck], help: ['Souris et clavier', 'help', () => [h('p', { className: 'dim lead' }, 'Tous les gestes de l’appli. Appuie sur ? à n’importe quel moment pour revoir cette liste.'), helpList()]] });
+const deck = () => h('section', { className: 'group' }, h('h3', {}, 'Stream Deck'), h('div', { className: 'lines' }, h('div', { className: 'deck' }, DECK.map(([n, d, c]) => h('div', { c }, h('span', { html: svg(DRAW[d]) }), n))),
+  line('Le plugin', 'Déjà installé ? Réinstalle-le après chaque mise à jour, puis relance le logiciel Stream Deck. Tes touches restent.', h('button', { onclick: () => send({ c: 'installDeck' }) }, 'Installer'))));
 
 // ---- réglages ----
 const LAT = [['low', 'Faible', 'Pour t’entendre en direct. Demande un PC peu chargé.'], ['balanced', 'Équilibrée', 'Le bon choix dans la plupart des cas.'], ['safe', 'Sûre', 'Si tu entends des craquements.']];
@@ -66,16 +64,17 @@ export function settingsPage() {
     h('section', { className: 'group' }, h('h3', {}, 'Latence'), h('div', { className: 'trio', role: 'radiogroup', 'aria-label': 'Latence' }, LAT.map(([k, n, d]) => h('button', { role: 'radio', 'aria-checked': String(s.latency === k), onclick: () => set(p('latency'), k) }, h('b', {}, n), h('span', { className: 'dim' }, d))))),
     group('Applis', line('Sortie muette', 'Là où part le son direct des applis que tu coupes. Prends une sortie que tu n’écoutes pas, et jamais celle de ton micro virtuel.',
       choose([['', 'Aucune'], ...outs.map(d => [d.id, d.name])], outs.find(d => d.id === s.sink.id || d.name === s.sink.name)?.id || '', id => { const d = outs.find(x => x.id === id); if (d && S.cfg.buses.some(b => b.output.kind === 'device' && (b.output.id === d.id || b.output.name === d.name))) { toast('Cette sortie sert déjà dans le mixeur : tes applis partiraient dedans.', 'warn'); return refresh(); } set(p('sink'), d ? { id: d.id, name: d.name } : { id: '', name: '' }); }, { style: 'width:280px' }))),
-    group('En cas de souci', line('Relancer le moteur audio', 'Coupe le son une seconde et rebranche tous les périphériques.', h('button', { onclick: () => send({ c: 'restart' }) }, 'Relancer')), line('Son de Windows', 'Le panneau classique, avec toutes tes sorties et entrées.', h('button', { onclick: () => send({ c: 'openUrl', u: 'sound' }) }, 'Ouvrir')), line('Mise en route', 'Les étapes du début : câble virtuel, Discord.', h('button', { onclick: guide }, 'Revoir')))];
+    ...state(),
+    group('En cas de souci', line('Relancer le moteur audio', 'Coupe le son une seconde et rebranche tous les périphériques.', h('button', { onclick: () => send({ c: 'restart' }) }, 'Relancer')), line('Son de Windows', 'Le panneau classique, avec toutes tes sorties et entrées.', h('button', { onclick: () => send({ c: 'openUrl', u: 'sound' }) }, 'Ouvrir')))];
   const state = () => {
     const eng = h('div', { className: 'meters' }), list = h('div', { className: 'lines' });
     live = () => {
       const all = [...S.cfg.strips, ...S.cfg.buses], holes = all.reduce((a, c) => a + (S.st.dev[c.id]?.[2] || 0), 0), bad = all.filter(c => S.st.dev[c.id]?.[0] >= 3).length, load = S.st.load ?? 0;
       const box = (v, t, c) => h('div', { style: `--c:var(--${c})` }, h('b', {}, v), h('span', { className: 'dim' }, t));
       eng.replaceChildren(box(num(load, 0) + ' %', 'du temps de calcul utilisé, au pire', load > 70 ? 'red' : load > 40 ? 'sun' : 'ok'), box(String(holes), holes > 1 ? 'petits trous dans le son' : 'petit trou dans le son', holes > 20 ? 'sun' : 'ok'), box(String(bad), bad > 1 ? 'périphériques en panne' : 'périphérique en panne', bad ? 'red' : 'ok'));
-      list.replaceChildren(...all.map(c => { const d = S.st.dev[c.id]; return d && h('div', { className: 'line slim', c: c.color }, h('i', { className: `dot s${d[0]}` }), h('b', { className: 'cut nmx' }, c.name), h('span', { className: 'dim grow cut' }, d[1] || STATE[d[0]]), d[2] > 0 && h('span', { style: 'color:var(--sun)' }, `${d[2]} trou${d[2] > 1 ? 's' : ''}`), d[0] === 1 && d[3] > 0 && h('span', { className: 'dim' }, `${num(d[3], 0)} ms`)); }).filter(Boolean));
+      list.replaceChildren(...all.filter(c => c.output?.kind !== 'node').map(c => { const d = S.st.dev[c.id]; return d && h('div', { className: 'line slim', c: c.color }, h('i', { className: `dot s${d[0]}` }), h('b', { className: 'cut nmx' }, c.name), h('span', { className: 'dim grow cut' }, d[1] || STATE[d[0]]), d[2] > 0 && h('span', { style: 'color:var(--sun)' }, `${d[2]} trou${d[2] > 1 ? 's' : ''}`), d[0] === 1 && d[3] > 0 && h('span', { className: 'dim' }, `${num(d[3], 0)} ms`)); }).filter(Boolean));
     };
-    live(); return [eng, h('section', { className: 'group' }, h('h3', {}, 'Tes entrées et tes sorties'), list, h('p', { className: 'dim' }, 'Les millisecondes sont le retard ajouté par chaque périphérique. Un trou de temps en temps ne s’entend pas.'))];
+    live(); return [h('section', { className: 'group' }, h('h3', {}, 'État du moteur'), eng, list, h('p', { className: 'dim' }, 'Les millisecondes sont le retard ajouté par chaque périphérique. Un trou de temps en temps ne s’entend pas.'))];
   };
   const comfort = () => [
     group('Baisser tout', line('De combien', 'Le bouton en haut, la touche D, ou un raccourci qui marche en jeu.', choose([[-10, '−10 dB, un peu'], [-20, '−20 dB, nettement'], [-30, '−30 dB, presque rien'], [-60, 'Silence']], s.dim.amount, v => set(p('dim').concat('amount'), +v))), flip('Baisser aussi pour Discord', 'Sinon, seules tes sorties d’écoute baissent.', p('dim').concat('all'))),
@@ -90,7 +89,7 @@ export function settingsPage() {
     group('Affichage', flip('Utiliser la carte graphique', 'Soulage le processeur, mais prend plus de mémoire. La fenêtre se recharge aussitôt.', p('gpu'))),
     group('Enregistrements', line('Dossier', S.recFolder, h('button', { onclick: () => send({ c: 'pickRecFolder' }) }, 'Changer'), h('button', { onclick: () => send({ c: 'openRec' }) }, 'Ouvrir'))),
     group('Sam Mix', line('Version ' + S.version, 'Prêt en ' + num((S.boot ?? 0) / 1000, 2) + ' s au dernier démarrage.', h('button', { className: 'danger', onclick: () => send({ c: 'quit' }) }, 'Quitter Sam Mix')))];
-  const root = split('settings', { sound: ['Son', 'sound', sound], state: ['État', 'state', state], comfort: ['Confort', 'comfort', comfort], look: ['Apparence', 'look', looks], app: ['Appli', 'app', app] });
+  const root = split('settings', { saves: ['Sauvegardes', 'load', savesPage], keys: ['Raccourcis', 'keys', board], sound: ['Son', 'sound', sound], comfort: ['Confort', 'comfort', comfort], look: ['Apparence', 'look', looks], app: ['Appli', 'app', app], help: ['Aide', 'help', () => [h('div', { className: 'lines' }, line('Mise en route', 'Les étapes du début : câble virtuel, Discord.', h('button', { onclick: guide }, 'Revoir'))), helpList()]] });
   root.status = () => live?.();
   return root;
 }

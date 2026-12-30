@@ -1,18 +1,20 @@
 // Barre du haut, mixeur, rendu général.
 import { WELL, tune, flush, PALETTE, applyLook, S, hooks, h, send, set, get, strip, bus, chan, listOf, connect, refresh, press, menu, ask, confirm, toast, canvas, color, clamp, toPos, toDb, dB, num, clock, gesture, dragging, ICON, flag, noted } from './core.js';
 import { thumb } from './eq.js';
+import { node, say, power } from './core.js';
 import { linkMenu, link, linked, patchView } from './links.js';
-import { selected, savesPage, guide, fxPage, helpBox, pickSource, pickOutput, doubled, fixDouble, captured, fixCapture } from './panels.js';
-import { keysPage, settingsPage } from './pages.js';
+import { pickSource, pickOutput } from './add.js';
+import { selected, guide, fxPage, helpBox, doubled, fixDouble, captured, fixCapture } from './panels.js';
+import { settingsPage, chapter } from './pages.js';
 import { soundsPage } from './sounds.js';
 import { edge, sizeOf, keepSize, folded, fold, shrink } from './layout.js';
 
 const view = document.getElementById('view'), top = document.getElementById('top');
-const VIEWS = { mix: 'Mixeur', patch: 'Branchements', sounds: 'Sons', fx: 'Effets actifs', saves: 'Sauvegardes', keys: 'Raccourcis', settings: 'Réglages' };
+const VIEWS = { mix: 'Mixeur', patch: 'Branchements', sounds: 'Sons', fx: 'Effets actifs', settings: 'Réglages' };
 let ticks = [], copied = null, guided = false, calm = false;
 
 const TOP = {
-  mix: 'M4 2v14M9 2v14M14 2v14M2 11h4M7 5h4M12 9h4', patch: 'M1.500 4.500h4v4h-4zM12.500 9.500h4v4h-4zM5.500 6.500h2.500c2.500 0 2 5 4.500 5', sounds: 'M2 2h6v6H2zM10 2h6v6h-6zM2 10h6v6H2zM11.500 10.500l4 2.500-4 2.500z', fx: 'M9 1.500l1.700 4.800 4.800 1.700-4.800 1.700L9 14.500 7.300 9.700 2.500 8l4.800-1.700zM14.500 12.500v4M12.500 14.500h4', saves: 'M3 2.500h9.500l2.500 2.500v10.500H3zM6 2.500v4h5v-4M6 15.500v-5h6v5', keys: 'M1.500 4.500h15v9h-15zM4.500 7.500v.1M7.500 7.500v.1M10.500 7.500v.1M13.500 7.500v.1M5.500 10.700h7', settings: 'M9 11.8a2.800 2.800 0 1 0 0-5.600 2.800 2.800 0 0 0 0 5.600zM9 1.500v2.300M9 14.200v2.300M1.500 9h2.300M14.200 9h2.300M3.700 3.700l1.600 1.600M12.700 12.700l1.600 1.600M3.700 14.300l1.600-1.600M12.700 5.300l1.600-1.600',
+  mix: 'M4 2v14M9 2v14M14 2v14M2 11h4M7 5h4M12 9h4', patch: 'M1.500 4.500h4v4h-4zM12.500 9.500h4v4h-4zM5.500 6.500h2.500c2.500 0 2 5 4.500 5', sounds: 'M2 2h6v6H2zM10 2h6v6h-6zM2 10h6v6H2zM11.500 10.500l4 2.500-4 2.500z', fx: 'M9 1.500l1.700 4.800 4.800 1.700-4.800 1.700L9 14.500 7.300 9.700 2.500 8l4.800-1.700zM14.500 12.500v4M12.500 14.500h4', settings: 'M9 11.8a2.800 2.800 0 1 0 0-5.600 2.800 2.800 0 0 0 0 5.600zM9 1.500v2.300M9 14.200v2.300M1.500 9h2.300M14.200 9h2.300M3.700 3.700l1.600 1.600M12.700 12.700l1.600 1.600M3.700 14.300l1.600-1.600M12.700 5.300l1.600-1.600',
   undo: 'M6 3L2.500 6.500 6 10M3 6.500h7.500a4 4 0 0 1 0 8H7', redo: 'M12 3l3.500 3.500L12 10M15 6.500H7.500a4 4 0 0 0 0 8H11', dim: 'M2 7v4h3l4 3.500v-11L5 7zM12.500 7.500L15 10l2.500-2.500M15 3.500V10',
 }, pic = k => h('span', { style: 'display:grid', html: `<svg viewBox="0 0 18 18" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="${TOP[k]}"/></svg>` });
 function bar() {
@@ -104,18 +106,20 @@ function channel(c, isBus) {
   const more = e => { e.stopPropagation(); const m = menu(e.currentTarget, [
     h('div', { className: 'pal' }, PALETTE.map(i => h('button', { c: i, 'aria-label': 'Couleur ' + (i + 1), onclick: () => { m.close(); set([...base, 'color'], i); render(); } }))),
     ['Renommer', () => rename()], ['Réduire', () => fold('s:' + c.id)], ['Déplacer à gauche', () => move(-1)], ['Déplacer à droite', () => move(1)], !isBus && ['Dupliquer', () => send({ c: 'duplicate', id: c.id })],
-    ['Couper tous les autres', () => mute(c, true)], [group.has(c.id) ? 'Délier ce volume' : 'Lier ce volume à d’autres', () => tie(c.id)], [locked(c.id) ? 'Déverrouiller le volume' : 'Verrouiller le volume', () => lock(c.id)],
+    isBus && !knot && ['Jouer un bip dedans', () => send({ c: 'tone', id: c.id })], ['Couper tous les autres', () => mute(c, true)], [group.has(c.id) ? 'Délier ce volume' : 'Lier ce volume à d’autres', () => tie(c.id)], [locked(c.id) ? 'Déverrouiller le volume' : 'Verrouiller le volume', () => lock(c.id)],
     ['Copier les traitements', () => copyFx(c)], copied && copied.isBus === isBus && ['Coller les traitements', () => send({ c: 'merge', id: c.id, v: copied.fx })],
     ['Supprimer', () => send({ c: 'remove', id: c.id }), 'danger']]); };
   const rename = () => ask('Renommer', 'Nom', c.name, 'Renommer', n => { set([...base, 'name'], n); render(); });
   const mini = h('canvas', { className: 'mini', title: 'Ouvrir l’égaliseur', onclick: () => { S.tab = 'eq'; S.sel === c.id ? render() : select(c.id); } });
   const f = fader(c, base), m = h('canvas', { onpointerenter: () => { const t = tops.get(c.id) ?? -99; m.title = `Plus fort atteint : ${dB(t)}${t > -60 ? ' dB' : ''}. Clique pour remettre à zéro.`; }, onclick: () => tops.delete(c.id) }), lufs = isBus ? h('span', { className: 'dim', title: 'Volume perçu sur 3 secondes (LUFS)' }) : h('button', { className: 'low', hidden: true, title: 'Baisse auto en cours. Clique pour la régler.', onclick: () => { S.sel = c.id; S.focus = 'duck'; send({ c: 'tap', id: c.id }); render(); } });
-  const what = io.kind === 'none' ? 'Brancher…' : io.kind === 'file' ? io.name || 'Choisir un fichier' : io.name || io.id;
+  const knot = isBus && node(c.id);
+  const what = isBus ? say(c) : io.kind === 'none' ? 'Brancher…' : io.kind === 'file' ? io.name || 'Choisir un fichier' : io.name || io.id;
   const src = h('div', { className: 'track' }, io.kind === 'file' && io.id && h('button', { id: 'pl-' + c.id, 'aria-label': 'Lecture / pause', onclick: () => send({ c: 'play', id: c.id, do: 'toggle' }) }, '▶'),
-    h('button', { className: 'src grow', title: what, onclick: () => io.kind === 'file' ? send({ c: 'pickFile', id: c.id }) : io.kind === 'sounds' ? (S.view = 'sounds', render()) : isBus ? pickOutput(v => set([...base, 'output'], v)) : pickSource(v => set([...base, 'source'], v)) }, h('i', { className: 'dot', 'data-dot': c.id }), h('span', { className: 'cut' }, what)));
-  const route = isBus ? h('div', { className: 'pair' }, press('Écoute', c.listen, () => { set([...base, 'listen'], !c.listen); render(); }, { className: 'ear', title: 'Le Solo ne change que les sorties d’écoute' }), h('button', { title: 'Jouer un bip dans cette sortie', onclick: () => send({ c: 'tone', id: c.id }) }, 'Tester'))
-    : h('div', { className: 'sends' + (S.cfg.buses.length < 4 ? ' one' : '') }, S.cfg.buses.map(b => { const bad = S.blocked.has(c.id + '>' + b.id); return press(b.name, linked(c, b) && !bad, () => link(c.id, b.id, !linked(c, b)), { oncontextmenu: e => { e.preventDefault(); e.stopPropagation(); linkMenu(e.currentTarget, c.id); }, c: b.color, className: 'cut' + (bad ? ' bad' : ''), title: bad ? 'Impossible : larsen' : `${c.name} → ${b.name}. Clic droit : niveaux.` }); }));
-  const el = h('article', { className: 'ch' + (S.sel === c.id ? ' on' : '') + (group.has(c.id) ? ' tied' : '') + (locked(c.id) ? ' locked' : ''), c: c.color, 'data-id': c.id, style: sizeOf('s:' + c.id) ? `width:${sizeOf('s:' + c.id)[0]}px` : '', 'data-bus': isBus ? c.id : null, 'aria-label': c.name },
+    h('button', { className: 'src grow', title: what, onclick: () => knot ? (S.sel = c.id, S.tab = 'route', send({ c: 'tap', id: c.id }), render()) : io.kind === 'file' ? send({ c: 'pickFile', id: c.id }) : io.kind === 'sounds' ? (S.view = 'sounds', render()) : isBus ? pickOutput(v => set([...base, 'output'], v)) : pickSource(v => set([...base, 'source'], v)) }, !knot && h('i', { className: 'dot', 'data-dot': c.id }), h('span', { className: 'cut', 'data-say': isBus ? c.id : null }, what)));
+  const outs = S.cfg.buses.filter(b => !isBus || !node(b.id));
+  const sends = () => h('div', { className: 'sends' + (outs.length < 4 ? ' one' : '') }, outs.map(b => { const bad = S.blocked.has(c.id + '>' + b.id), off = !b.on || S.asleep[b.id]; return press(b.name, linked(c, b) && !bad, () => link(c.id, b.id, !linked(c, b)), { oncontextmenu: e => { e.preventDefault(); e.stopPropagation(); linkMenu(e.currentTarget, c.id); }, c: b.color, className: 'cut' + (bad ? ' bad' : '') + (off ? ' slept' : ''), title: bad ? 'Impossible : larsen' : `${c.name} → ${b.name}${off ? ' (éteinte)' : ''}. Clic droit : niveaux.` }); }));
+  const route = !isBus ? sends() : knot ? h('div', { className: 'knotr' }, power(c, true), sends()) : h('div', { className: 'pair onoff' }, power(c), press('Écoute', c.listen, () => { set([...base, 'listen'], !c.listen); render(); }, { className: 'ear', title: 'Le Solo ne change que les sorties d’écoute' }));
+  const el = h('article', { className: 'ch' + (S.sel === c.id ? ' on' : '') + (group.has(c.id) ? ' tied' : '') + (locked(c.id) ? ' locked' : '') + (isBus && (!c.on || S.asleep[c.id]) ? ' slept' : ''), c: c.color, 'data-id': c.id, style: sizeOf('s:' + c.id) ? `width:${sizeOf('s:' + c.id)[0]}px` : '', 'data-bus': isBus ? c.id : null, 'aria-label': c.name },
     h('div', { className: 'tag', onclick: e => { noted(c.id); e.ctrlKey ? tie(c.id) : select(c.id); }, ondblclick: e => { if (!e.ctrlKey && !e.target.closest('button')) shrink('s:' + c.id); }, title: 'Tire pour déplacer. Double-clic : réduire. Clic droit : renommer et autres. Ctrl + clic : lier les volumes.', oncontextmenu: e => { e.preventDefault(); more({ stopPropagation() { }, currentTarget: { getBoundingClientRect: () => ({ left: e.clientX, bottom: e.clientY, top: e.clientY }) } }); }, onpointerdown: e => slide(e, el, c, isBus) }, h('b', { className: 'cut grow' }, c.name), group.has(c.id) && h('span', { html: CHAIN, title: 'Volume lié' }), locked(c.id) && h('span', { html: LOCK, title: 'Volume verrouillé' }), h('button', { 'aria-label': 'Menu de ' + c.name, onclick: more }, '⋯')),
     src, mini, route, h('div', { className: 'run' }, f, m), h('div', { className: 'val' }, f.out, lufs),
     h('div', { className: 'pair' }, act('Muet', c.mute, mute, 'mute', 'Couper. Ctrl + clic : couper tous les autres.'), isBus ? h('button', { onclick: () => S.rec?.bus === c.id ? send({ c: 'recStop' }) : send({ c: 'recStart', bus: c.id }), className: 'mute', 'aria-pressed': String(S.rec?.bus === c.id), title: 'Enregistrer cette sortie' }, 'Enreg.') : act('Solo', c.solo, solo, 'solo', 'N’écouter que ce canal. Ctrl + clic : enlever les autres solos.')));
@@ -152,7 +156,7 @@ function render() {
   const key = document.activeElement?.dataset?.k, val = document.activeElement?.value, pos = document.activeElement?.selectionStart, keep = {};
   view.querySelectorAll('[data-keep],.page,#pads,#body,#patch').forEach(e => keep[e.id || e.className] = [e.scrollLeft, e.scrollTop]);
   ticks = []; faders.clear(); for (const i of group) if (!chan(i)) group.delete(i); bar();
-  const root = { mix: mixer, patch: patchView, sounds: soundsPage, fx: fxPage, saves: savesPage, keys: keysPage, settings: settingsPage }[S.view]();
+  const root = { mix: mixer, patch: patchView, sounds: soundsPage, fx: fxPage, settings: settingsPage }[S.view]();
   if (S.view !== 'mix' && root.tick) ticks.push(root.tick);
   const rawOn = S.cfg.settings.raw && S.view === 'mix';
   const twice = ['mix', 'patch'].includes(S.view) && !calm ? doubled() : [];
@@ -167,11 +171,10 @@ function render() {
 }
 hooks.render = render;
 let raf = 0;
-let skip = 0;
-// Fenêtre visible mais pas utilisée (tu joues à côté) : l'affichage passe à 15 images par seconde.
-hooks.meters = () => { if (!document.hasFocus() && ++skip % 2) return; raf ||= requestAnimationFrame(() => { raf = 0; for (const t of ticks) t(); }); };
+hooks.meters = () => { raf ||= requestAnimationFrame(() => { raf = 0; for (const t of ticks) t(); }); };
 function status() {
   document.querySelectorAll('[data-dot]').forEach(e => { const d = S.st.dev[e.dataset.dot]; if (d) { e.className = 'dot s' + d[0]; e.title = d[1] || ['Éteint', 'En marche', 'En attente', 'Débranché', 'Erreur'][d[0]]; } });
+  document.querySelectorAll('[data-say]').forEach(e => { const b = bus(e.dataset.say); if (!b) return; const t = say(b); if (e.textContent !== t) e.textContent = t; });
   for (const s of S.cfg?.strips || []) { const b = document.getElementById('pl-' + s.id), p = S.st.play[s.id]; if (b && p) { b.textContent = p[0] ? '❚❚' : '▶'; b.title = `${clock(p[1] / 1000)} / ${clock(p[2] / 1000)}`; } }
   if (S.rec) { const r = document.getElementById('rect'); if (r) r.textContent = clock(S.st.rec || 0); }
   hooks.live?.();
@@ -189,8 +192,8 @@ addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
   if (e.ctrlKey && k === 'z' && !e.shiftKey) { e.preventDefault(); send({ c: 'undo' }); }
   else if (e.ctrlKey && (k === 'y' || (k === 'z' && e.shiftKey))) { e.preventDefault(); send({ c: 'redo' }); }
-  else if (e.ctrlKey && k === 's') { e.preventDefault(); S.view = 'saves'; render(); view.querySelector('[data-k=savename]')?.focus(); }
-  else if (e.ctrlKey && /^(Digit|Numpad)[1-7]$/.test(e.code)) { e.preventDefault(); S.view = Object.keys(VIEWS)[e.code.at(-1) - 1]; render(); }
+  else if (e.ctrlKey && k === 's') { e.preventDefault(); S.view = 'settings'; chapter('saves'); render(); view.querySelector('[data-k=savename]')?.focus(); }
+  else if (e.ctrlKey && /^(Digit|Numpad)[1-5]$/.test(e.code)) { e.preventDefault(); S.view = Object.keys(VIEWS)[e.code.at(-1) - 1]; render(); }
   else if (e.target.matches('input,select,textarea') || document.querySelector('.menu')) return;
   else if (e.key === '?' || e.key === 'F1') { e.preventDefault(); helpBox(); }
   else if (S.view === 'mix' && chan(S.sel)) mixKey(e, k, chan(S.sel));

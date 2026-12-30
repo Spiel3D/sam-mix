@@ -1,6 +1,7 @@
 // Banque de sons. Deux gestes seulement : « Écouter » pour toi, « Envoyer » pour les autres.
 import { PALETTE, S, h, send, set, get, knob, K, num, dB, clock, choose, check, confirm, ask, menu, toast, canvas, color, gesture, clamp, hooks, dragging, dialog, flush, eatClick } from './core.js';
-import { capture } from './panels.js';
+import { capture, icon } from './panels.js';
+import { editSound, edited } from './editor.js';
 import { edge, sizeOf, keepSize, folded, fold } from './layout.js';
 
 let cur = null, q = '', cat = null, target = -18, fresh = [];
@@ -20,6 +21,7 @@ const cable = d => /cable|voicemeeter|virtual/i.test(d.name);
 function ask1() { if (busy || !queue.length) return; busy = queue.shift(); if (waves.has(busy)) { busy = null; return ask1(); } send({ c: 'wave', id: busy }); setTimeout(() => { if (busy) { busy = null; ask1(); } }, 6000); }
 function want(id, first) { if (waves.has(id) || busy === id) return; const i = queue.indexOf(id); if (i >= 0) queue.splice(i, 1); first ? queue.unshift(id) : queue.push(id); ask1(); }
 hooks.wave = m => { waves.set(m.id, m); if (busy === m.id) busy = null; document.getElementById('p-' + m.id)?.wave?.(); if (m.id === cur) document.getElementById('edit')?.draw?.(); ask1(); };
+hooks.shape = id => { want(id, true); return waves.get(id); };
 /** Sons tout juste ajoutés : on les montre, et un son seul se fait entendre. */
 hooks.added = ids => {
   if (!ids.length) return; fresh = ids; setTimeout(() => fresh = [], 1700); if (S.view !== 'sounds' || document.hidden) return;
@@ -63,7 +65,7 @@ export function soundsPage() {
     b.addEventListener('pointerdown', e => { if (e.button) return; e.stopPropagation(); send({ c: 'sound', id: s.id, down: true }); if (s.mode === 'hold') addEventListener('pointerup', () => send({ c: 'sound', id: s.id, down: false }), { once: true }); });
     b.addEventListener('click', e => { e.stopPropagation(); if (!e.detail) send({ c: 'sound', id: s.id, down: true }); });
     const el = h('article', { className: 'pad' + (s.id === cur ? ' cur' : '') + (fresh.includes(s.id) ? ' new' : '') + (lost ? ' lost' : ''), c: s.color, id: 'p-' + s.id, tabIndex: 0, 'aria-label': s.name, title: 'Clique pour régler. Tire vers une catégorie pour ranger.', onclick: () => cur === s.id ? (cur = null, hooks.render()) : select(s.id), onkeydown: e => { if (e.target !== el) return; if (e.key === 'Enter') { e.preventDefault(); select(s.id); } if (e.key === ' ') { e.preventDefault(); listen(s.id); } if (e.key === 'Delete') kill(s); }, oncontextmenu: e => { e.preventDefault(); padMenu(e, s); }, onpointerdown: e => haul(e, el, s) },
-      h('header', {}, h('b', { className: 'cut' }, s.name), key && h('kbd', {}, key.label)), h('div', { className: 'wv' }, cv, time),
+      h('header', {}, h('b', { className: 'cut' }, s.name), key && h('kbd', {}, key.label), !lost && h('button', { className: 'edb' + (edited(s) ? ' lit' : ''), title: edited(s) ? `Modifié${s.fx.name ? ' : ' + s.fx.name : ''}. Clique pour éditer.` : 'Éditer : effets, vitesse, hauteur, écho…', 'aria-label': 'Éditer ' + s.name, html: icon('eq'), onclick: e => { e.stopPropagation(); editSound(s.id); } })), h('div', { className: 'wv' }, cv, time),
       lost ? h('div', { className: 'two one' }, h('button', { onclick: e => { e.stopPropagation(); send({ c: 'relinkSound', id: s.id }); } }, 'Fichier perdu : le retrouver')) : h('div', { className: 'two' + (listenOn() ? '' : ' one') }, listenOn() && a, b));
     el.addEventListener('wheel', e => { if (!e.altKey) return; e.preventDefault(); set(['sounds', s.id, 'gain'], +clamp(s.gain - Math.sign(e.deltaY || e.deltaX) * (e.shiftKey ? .1 : 1), -40, 24).toFixed(1)); toast(`${s.name} : ${s.gain > 0 ? '+' : ''}${num(s.gain)} dB`); }, { passive: false });
     let was = '';
@@ -80,7 +82,7 @@ export function soundsPage() {
   const kill = s => confirm('Enlever ce son ?', s.origin ? `« ${s.name} » quitte ta banque. Ton fichier d’origine n’est pas touché.` : `« ${s.name} » a été enregistré dans Sam Mix : il sera effacé pour de bon.`, 'Enlever', () => send({ c: 'removeSound', id: s.id }));
   const move = (s, g) => { set(['sounds', s.id, 'group'], g); const o = all.find(x => x !== s && x.group === g); if (o) set(['sounds', s.id, 'color'], o.color); flush(); hooks.render(); };
   const padMenu = (e, s) => { const m = menu({ x: e.clientX, y: e.clientY }, [h('div', { className: 'pal' }, PALETTE.map(i => h('button', { c: i, 'aria-label': 'Couleur ' + (i + 1), onclick: () => { m.close(); set(['sounds', s.id, 'color'], i); hooks.render(); } }))),
-    ['Régler', () => select(s.id)], ['Renommer', () => ask('Renommer', 'Nom', s.name, 'Renommer', n => { set(['sounds', s.id, 'name'], n); hooks.render(); })], ['Associer une touche', () => bind(s)], ['Volume auto', () => send({ c: 'levelSounds', id: s.id, target })], ['Dupliquer', () => send({ c: 'dupSound', id: s.id })],
+    ['Éditer', () => editSound(s.id)], ['Régler', () => select(s.id)], ['Renommer', () => ask('Renommer', 'Nom', s.name, 'Renommer', n => { set(['sounds', s.id, 'name'], n); hooks.render(); })], ['Associer une touche', () => bind(s)], ['Volume auto', () => send({ c: 'levelSounds', id: s.id, target })], ['Dupliquer', () => send({ c: 'dupSound', id: s.id })],
     ...names.filter(n => n !== s.group).slice(0, 8).map(n => ['Ranger dans ' + n, () => move(s, n)]), ['Ranger dans une nouvelle catégorie', () => ask('Nouvelle catégorie', 'Nom', '', 'Créer', n => move(s, n))], ['Enlever', () => kill(s), 'danger']]); };
   /** Tire un son vers une catégorie, ou devant un autre son pour changer l'ordre. */
   function haul(e, el, s) {
@@ -155,6 +157,7 @@ function editor(s, names, bind, kill, move) {
   const box = h('aside', { id: 'edit', c: s.color, style: `width:${sizeOf('sr')?.[0] || 360}px` },
     h('div', { className: 'row' }, h('input', { type: 'text', value: s.name, 'aria-label': 'Nom', className: 'grow name', maxLength: 60, onchange: e => { set(p('name'), e.target.value); hooks.render(); } }), h('button', { className: 'bare', 'aria-label': 'Fermer les réglages du son', title: 'Fermer', onclick: () => { cur = null; hooks.render(); } }, '✕')),
     cv, h('div', { className: 'row' }, info, h('span', { className: 'grow' }), h('button', { onclick: () => { set(p('start'), 0); set(p('end'), 0); draw(); } }, 'Tout reprendre')),
+    h('button', { className: 'edc', onclick: () => editSound(s.id) }, h('span', { html: icon('eq') }), h('b', {}, 'Éditer'), h('span', { className: 'dim' }, edited(s) ? s.fx.name || 'Son modifié' : 'Effets, vitesse, hauteur, écho')),
     h('div', { className: 'knobs' }, knob('Volume', p('gain'), { ...K.db(-40, 24), small: true }), fades, h('button', { title: 'Le met au même volume que les autres', onclick: () => send({ c: 'levelSounds', id: s.id, target }) }, 'Volume auto')),
     field('Si je rappuie pendant qu’il joue', choose([['restart', 'Il recommence'], ['toggle', 'Il s’arrête'], ['overlap', 'Il se superpose'], ['hold', 'Il joue tant que j’appuie']], s.mode, v => { set(p('mode'), v); })),
     h('div', { className: 'row wrap', style: 'gap:8px 20px' }, check('En boucle', p('looped')), check('Coupe les autres sons', p('alone'))),

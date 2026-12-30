@@ -1,4 +1,4 @@
-﻿SAM MIX 1.6.0
+﻿SAM MIX 1.7.0
 
 INSTALLATION
    Lance « Sam Mix Installation.exe » par-dessus l'ancienne version. Elle se ferme toute seule ;
@@ -6,15 +6,26 @@ INSTALLATION
    Si Windows affiche « Windows a protégé votre ordinateur » : « Informations complémentaires »,
    puis « Exécuter quand même » (l'appli n'a pas de signature payante).
 
-NOUVEAU DANS LA 1.6 (clique d'abord sur ton micro)
-   « Réglage auto » : tais-toi 3 secondes, parle 8 secondes, c'est réglé. Compare Avant et Après, puis Garder.
-   « Tester ma voix » : ta voix tourne en boucle pendant que tu règles. Les autres ne t'entendent pas pendant ce temps.
-   Effets > Nettoyage > Anti-écho : si tu écoutes sur des enceintes. Il lui faut une demi-minute de son pour apprendre ta pièce.
-   Clique sur une sortie, Effets > Espace > Retard : « Caler à l'oreille » accorde enceintes et casque Bluetooth.
-   Sons : clique un son, tire les deux ronds en haut de sa forme pour le fondu.
+NOUVEAU DANS LA 1.7
+   Branchements > « Ajouter » : entrées et sorties dans la même fenêtre, une couleur par catégorie.
+   Chaque sortie a un bouton marche / arrêt. Éteinte, elle garde ses flèches et ses réglages.
+   Nœud : tes entrées vont dedans, il les envoie vers plusieurs sorties, et un seul bouton coupe le tout.
+   Sons > « Éditer » : vitesse, hauteur, écho, réverb, à l'envers, et des effets tout prêts. L'original reste intact.
+   Toucher au réglage d'un effet éteint l'allume tout seul. Pour l'éteindre : son interrupteur.
+   Sauvegardes et Raccourcis sont maintenant dans Réglages. « Réglage auto » est dans Préréglages (sur un micro).
+
+TÉLÉ ET ENCEINTES DU RÉSEAU
+   Allume la télé, puis Branchements > Ajouter > Télé et enceintes du réseau.
+   La première fois, Windows demande si Sam Mix peut utiliser le réseau : accepte, sinon la télé ne reçoit rien.
+   Le son arrive avec 1 à 5 secondes de retard : pour la musique, pas pour un jeu ou une vidéo.
+   La télé est rendue dès que tu éteins la sortie, ou après 5 minutes sans son (réglable).
+
+ENCEINTES BLUETOOTH ET ALEXA
+   Jumelle-les une fois dans Windows (« Alexa, active le Bluetooth »), puis elles apparaissent dans Ajouter > Bluetooth.
+   « Toutes les enceintes Bluetooth » joue sur chaque enceinte dès qu'elle se connecte.
 
 TOUT LE SON DU PC, SANS DOUBLON
-   « Autres applis » (ou Ajouter une entrée > « Son du PC ») prend maintenant toutes les applis, sauf celles qui ont déjà leur entrée.
+   « Autres applis » (ou Ajouter > « Son du PC ») prend maintenant toutes les applis, sauf celles qui ont déjà leur entrée.
    Si tu gardes une entrée qui capte la carte Realtek, une barre jaune propose de la remplacer.
    Laisse Realtek Digital Output comme sortie par défaut de Windows : elle reste muette, c'est voulu.
 
@@ -26,7 +37,7 @@ SONS
    « Envoyer » : ce que les autres entendent.
 
 STREAM DECK
-   Page Raccourcis > Stream Deck > « Installer le plugin Stream Deck », même si tu l'avais déjà.
+   Réglages > Raccourcis > Stream Deck > « Installer », même si tu l'avais déjà.
    Puis ferme et rouvre le logiciel Stream Deck. Tes touches restent en place.
 
 NOM QUI CLIGNOTE
@@ -41,7 +52,7 @@ TU ENTENDS UN EFFET DE RÉVERB ?
    L'appli concernée doit utiliser la sortie « Par défaut » dans ses propres réglages (Discord surtout).
 
 ÇA CRAQUE ?
-   Réglages > Latence sûre.
+   Réglages > Son > Latence sûre.
 
 UN SOUCI ?
    Envoie %APPDATA%\Sam Mix\journal.txt (s'il existe) et une capture de la page Réglages.

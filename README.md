@@ -7,7 +7,7 @@
 
 ## Télécharger
 
-1. **[Télécharge Sam Mix 1.6.0](https://github.com/Spiel3D/sam-mix/raw/main/telechargement/Sam-Mix.zip)** (2,5 Mo) et décompresse-le.
+1. **[Télécharge Sam Mix 1.7.0](https://github.com/Spiel3D/sam-mix/raw/main/telechargement/Sam-Mix.zip)** (2,5 Mo) et décompresse-le.
 2. Lance `Sam Mix Installation.exe`.
 3. Pour envoyer ton mix dans Discord ou OBS, installe aussi [VB-CABLE](https://vb-audio.com/Cable/), puis choisis « CABLE Output » comme micro dans Discord.
 
@@ -21,6 +21,7 @@ Il faut un Windows récent en 64 bits : Windows 11, ou Windows 10 à jour.
 - Chaque micro, appli ou type d'applis (jeux, communication, musique…) a son volume, ses effets et ses destinations.
 - « Son du PC » prend toutes les applis d'un coup, sans doublon et sans pilote.
 - Les branchements se font en tirant des flèches, et chaque flèche a son volume.
+- Casque, enceintes, Bluetooth, télé du réseau : chaque sortie s'allume et s'éteint d'un clic sans perdre ses réglages. Un nœud en commande plusieurs à la fois.
 
 **Soigner le son**
 - Égaliseur à la souris, avec le spectre en direct et la comparaison A/B.
@@ -30,6 +31,7 @@ Il faut un Windows récent en 64 bits : Windows 11, ou Windows 10 à jour.
 
 **Jouer des sons**
 - Une banque de sons à envoyer dans Discord, avec une pré-écoute pour toi seul.
+- Éditer un son : vitesse, hauteur, écho, réverb, à l'envers, ou un effet tout prêt. L'original reste intact.
 - Garder les 30 dernières secondes, enregistrer un son, régler son fondu.
 
 **Aller vite**
@@ -48,7 +50,7 @@ Il faut un Windows récent en 64 bits : Windows 11, ou Windows 10 à jour.
 
 ## Vie privée
 
-Tout reste sur ton PC. Sam Mix n'a ni compte, ni statistiques, ni publicité. Il n'utilise le réseau que si tu ajoutes une entrée ou une sortie VBAN, pour échanger du son avec un autre PC.
+Tout reste sur ton PC. Sam Mix n'a ni compte, ni statistiques, ni publicité. Il n'utilise ton réseau que dans deux cas : quand tu ouvres « Ajouter une sortie », pour trouver tes télés et tes enceintes, et quand tu envoies du son vers l'une d'elles ou vers un autre PC (VBAN). Rien ne part sur Internet.
 
 ## Merci à
 
